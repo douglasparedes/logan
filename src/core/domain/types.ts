@@ -172,6 +172,7 @@ export interface RuntimeStatus {
   availability: RuntimeAvailabilityStatus;
   platform: 'android-capacitor' | 'browser-preview';
   geminiNanoSupported: boolean;
+  localMediaPipeReady?: boolean;
   hybridAvailable: boolean;
   modelName: string | null;
   modelVersion: string | null;
@@ -187,6 +188,7 @@ export interface AnalysisRequest {
   preprocessing: LogPreprocessingMetadata;
   securitySummary: SecurityFindingSummary[];
   explicitCloudConsent: boolean;
+  geminiApiKey?: string;
   signal?: AbortSignal;
 }
 
@@ -238,6 +240,7 @@ export interface AppSettings {
   theme: ThemePreference;
   defaultInferenceMode: InferenceMode;
   cloudFallbackPermitted: boolean;
+  geminiApiKey?: string;
   saveOriginalLogsLocally: boolean;
   retentionDays: 7 | 30 | 90 | 0; // 0 = forever
   customPatterns: CustomRedactionPattern[];
@@ -248,7 +251,20 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   theme: 'dark',
   defaultInferenceMode: InferenceMode.LOCAL_ONLY,
   cloudFallbackPermitted: false,
+  geminiApiKey: '',
   saveOriginalLogsLocally: false,
   retentionDays: 30,
   customPatterns: [],
 };
+
+export function isAiConfigured(
+  settings: AppSettings,
+  runtimeStatus: RuntimeStatus | null
+): boolean {
+  const nanoReady = runtimeStatus?.availability === RuntimeAvailabilityStatus.AVAILABLE;
+  const hasApiKey = Boolean(settings.geminiApiKey && settings.geminiApiKey.trim().length > 0);
+  const firebaseHybridReady = Boolean(
+    runtimeStatus?.hybridAvailable && settings.cloudFallbackPermitted
+  );
+  return nanoReady || hasApiKey || firebaseHybridReady;
+}

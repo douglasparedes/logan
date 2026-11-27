@@ -61,6 +61,9 @@ dependencies {
     implementation 'com.google.firebase:firebase-appcheck-playintegrity'
     debugImplementation 'com.google.firebase:firebase-appcheck-debug'
 
+    // On-device MediaPipe LLM Inference (works offline without Android AICore)
+    implementation 'com.google.mediapipe:tasks-genai:0.10.22'
+
     // Encrypted local persistence (SQLCipher + AndroidX SQLite)
     implementation 'net.zetetic:sqlcipher-android:4.10.0@aar'
     implementation 'androidx.sqlite:sqlite:2.4.0'

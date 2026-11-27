@@ -1,4 +1,4 @@
-import { ArrowRight, Cpu, FileSearch, History, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Cpu, FileSearch, History, ShieldCheck, Sparkles } from 'lucide-react';
 import {
   RuntimeAvailabilityStatus,
   type RuntimeStatus,
@@ -14,8 +14,11 @@ import {
 
 interface DashboardScreenProps {
   runtimeStatus: RuntimeStatus | null;
+  aiReady: boolean;
+  hasGeminiApiKey: boolean;
   recentAnalyses: SavedAnalysis[];
   onStartNewAnalysis: () => void;
+  onOpenAiSetup: () => void;
   onOpenHistory: () => void;
   onOpenSettings: () => void;
   onSelectAnalysis: (analysis: SavedAnalysis) => void;
@@ -71,8 +74,11 @@ function getRuntimeLabel(status: RuntimeStatus | null): { title: string; detail:
 
 export function DashboardScreen({
   runtimeStatus,
+  aiReady,
+  hasGeminiApiKey,
   recentAnalyses,
   onStartNewAnalysis,
+  onOpenAiSetup,
   onOpenHistory,
   onOpenSettings,
   onSelectAnalysis,
@@ -93,10 +99,17 @@ export function DashboardScreen({
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-          <Button size="md" onClick={onStartNewAnalysis}>
-            <span>Analyze logs</span>
-            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-          </Button>
+          {aiReady ? (
+            <Button size="md" onClick={onStartNewAnalysis}>
+              <span>Analyze logs</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Button>
+          ) : (
+            <Button size="md" onClick={onOpenAiSetup}>
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Set up AI to analyze</span>
+            </Button>
+          )}
           <Button size="md" variant="secondary" onClick={onOpenHistory}>
             <History className="w-3.5 h-3.5" aria-hidden="true" />
             <span>View history</span>
@@ -111,20 +124,32 @@ export function DashboardScreen({
         <div className="flex items-start gap-2.5 min-w-0">
           <Cpu className="w-4 h-4 mt-0.5 text-[#0e7c66] dark:text-[#259d84] shrink-0" aria-hidden="true" />
           <div className="space-y-0.5 min-w-0">
-            <div className="text-[13px] font-medium text-[var(--text-primary)]">{runtimeCopy.title}</div>
+            <div className="text-[13px] font-medium text-[var(--text-primary)]">
+              {!aiReady
+                ? 'AI setup required before analysis'
+                : hasGeminiApiKey && runtimeStatus?.availability !== RuntimeAvailabilityStatus.AVAILABLE
+                  ? 'Gemini API connected (gemini-2.5-flash)'
+                  : runtimeCopy.title}
+            </div>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              {runtimeCopy.detail}
+              {!aiReady
+                ? 'Connect On-Device Gemini Nano or a Gemini API key to enable real AI log diagnostics.'
+                : hasGeminiApiKey && runtimeStatus?.availability !== RuntimeAvailabilityStatus.AVAILABLE
+                  ? 'Sanitized logs are analyzed using your encrypted Gemini API key with explicit permission.'
+                  : runtimeCopy.detail}
             </p>
           </div>
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={onOpenSettings}
-          className="w-full sm:w-auto sm:self-center"
-        >
-          Model & privacy
-        </Button>
+        <div className="flex items-center gap-2 w-full sm:w-auto sm:self-center">
+          <Button
+            variant={aiReady ? 'secondary' : 'primary'}
+            size="sm"
+            onClick={aiReady ? onOpenSettings : onOpenAiSetup}
+            className="w-full sm:w-auto"
+          >
+            {aiReady ? 'Model & privacy' : 'Set up AI'}
+          </Button>
+        </div>
       </section>
 
       <section aria-labelledby="recent-analyses-heading" className="space-y-3">

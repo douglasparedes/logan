@@ -1,10 +1,15 @@
 package dev.logan.assistant
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.result.ActivityResult
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import dev.logan.assistant.ai.LoganAiEngine
 import dev.logan.assistant.ai.NativeAiException
@@ -66,12 +71,101 @@ class LoganAiPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun downloadLocalModel(call: PluginCall) {
+        val url = call.getString("url")
+        pluginScope.launch {
+            try {
+                val status = aiEngine.downloadLocalMediaPipeModel(url) { percent, downloadedMb, totalMb, state ->
+                    val event = JSObject().apply {
+                        put("percent", percent)
+                        put("downloadedMb", downloadedMb)
+                        put("totalMb", totalMb)
+                        put("status", state)
+                    }
+                    notifyListeners("localModelDownloadProgress", event)
+                }
+                call.resolve(status)
+            } catch (t: Throwable) {
+                rejectFromThrowable(call, t)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun importLocalModel(call: PluginCall) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(call, intent, "handleImportLocalModelResult")
+    }
+
+    @ActivityCallback
+    fun handleImportLocalModelResult(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        if (result.resultCode != Activity.RESULT_OK) {
+            call.reject("Model file selection cancelled.", "ABORTED")
+            return
+        }
+        val uri = result.data?.data
+        if (uri == null) {
+            call.reject("No model file selected.", "MODEL_UNAVAILABLE")
+            return
+        }
+        pluginScope.launch {
+            try {
+                call.resolve(aiEngine.importLocalMediaPipeModel(uri))
+            } catch (t: Throwable) {
+                rejectFromThrowable(call, t)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun deleteLocalModel(call: PluginCall) {
+        pluginScope.launch {
+            try {
+                call.resolve(aiEngine.deleteLocalMediaPipeModel())
+            } catch (t: Throwable) {
+                rejectFromThrowable(call, t)
+            }
+        }
+    }
+
+    @PluginMethod
     fun warmUp(call: PluginCall) {
         pluginScope.launch {
             try {
                 call.resolve(aiEngine.warmUp())
             } catch (t: Throwable) {
                 rejectFromThrowable(call, t)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun openAiCorePlayStore(call: PluginCall) {
+        try {
+            val marketIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("market://details?id=com.google.android.aicore")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(marketIntent)
+            call.resolve()
+        } catch (_: Throwable) {
+            try {
+                val webIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.aicore")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(webIntent)
+                call.resolve()
+            } catch (t: Throwable) {
+                call.reject(t.localizedMessage ?: "Unable to open Google Play Store.", "INVALID_RESPONSE")
             }
         }
     }
@@ -86,7 +180,7 @@ class LoganAiPlugin : Plugin() {
 
         val mode = call.getString("mode") ?: "LOCAL_ONLY"
         val userQuestion = call.getString("userQuestion")
-        val explicitCloudConsent = call.getBoolean("explicitCloudConsent", false) ?: false
+        val explicitCloudConsent = call.getBoolean("explicitCloudConsent") == true
         val summaryObj = call.getObject("preprocessingSummary") ?: JSObject()
 
         val exceptionsList = mutableListOf<String>()
@@ -261,7 +355,7 @@ class LoganAiPlugin : Plugin() {
 
     @PluginMethod
     fun storageApplyRetentionPolicy(call: PluginCall) {
-        val retentionDays = call.getInt("retentionDays", 0) ?: 0
+        val retentionDays = call.getInt("retentionDays") ?: 0
         pluginScope.launch {
             try {
                 val deletedCount = encryptedStore.applyRetentionPolicy(retentionDays)

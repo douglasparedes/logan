@@ -1,21 +1,23 @@
 package dev.logan.assistant.ai
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.SystemClock
 import com.getcapacitor.JSObject
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.InferenceMode
+import com.google.firebase.ai.InferenceSource
 import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.ondevice.DownloadStatus
 import com.google.firebase.ai.ondevice.FirebaseAIOnDevice
 import com.google.firebase.ai.ondevice.OnDeviceModelStatus
 import com.google.firebase.ai.type.GenerativeBackend
-import com.google.firebase.ai.type.InferenceSource
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +36,22 @@ internal class LoganAiEngine(private val context: Context) {
 
     @Volatile
     private var activeDownloadPercent: Int? = null
+
+    @Volatile
+    private var activeLocalDownloadPercent: Int? = null
+
+    private val mediaPipeLocalLlm = MediaPipeLocalLlm(context.applicationContext)
+
+    private fun isAiCoreInstalled(): Boolean {
+        return try {
+            context.packageManager.getPackageInfo("com.google.android.aicore", 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     private fun isFirebaseConfigured(): Boolean {
         return try {
@@ -72,21 +90,25 @@ internal class LoganAiEngine(private val context: Context) {
 
     suspend fun getRuntimeStatus(): JSObject = withContext(Dispatchers.IO) {
         val hybridAvailable = isFirebaseConfigured()
+        val aiCoreInstalled = isAiCoreInstalled()
+        val localMediaPipeReady = mediaPipeLocalLlm.isModelDownloaded()
         var availability = "UNSUPPORTED_DEVICE"
         var supported = false
         var modelName: String? = null
         var modelVersion: String? = null
-        var downloadPercent: Int? = activeDownloadPercent
-        val statusMessage: String
+        var downloadPercent: Int? = activeDownloadPercent ?: activeLocalDownloadPercent
+        var statusMessage = "Checking local AI runtime..."
 
+        var checkError: Throwable? = null
         val onDeviceStatus = try {
             FirebaseAIOnDevice.checkStatus()
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            checkError = t
             null
         }
 
-        when (onDeviceStatus) {
-            OnDeviceModelStatus.AVAILABLE -> {
+        when {
+            onDeviceStatus == OnDeviceModelStatus.AVAILABLE -> {
                 availability = "AVAILABLE"
                 supported = true
                 modelName = ON_DEVICE_MODEL_NAME
@@ -94,31 +116,53 @@ internal class LoganAiEngine(private val context: Context) {
                 downloadPercent = 100
                 statusMessage = "Gemini Nano on-device runtime is ready for offline local analysis."
             }
-            OnDeviceModelStatus.DOWNLOADABLE -> {
+            localMediaPipeReady -> {
+                availability = "AVAILABLE"
+                supported = false
+                modelName = MediaPipeLocalLlm.DEFAULT_MODEL_NAME
+                modelVersion = "MediaPipe Offline (${mediaPipeLocalLlm.getModelSizeMb()} MB)"
+                downloadPercent = 100
+                statusMessage = "Offline MediaPipe LLM is downloaded and ready for 100% local analysis (no AICore required)."
+            }
+            activeLocalDownloadPercent != null -> {
+                availability = "DOWNLOADING"
+                supported = false
+                modelName = MediaPipeLocalLlm.DEFAULT_MODEL_NAME
+                statusMessage = "Downloading offline MediaPipe LLM (${activeLocalDownloadPercent ?: 0}%)..."
+            }
+            onDeviceStatus == OnDeviceModelStatus.DOWNLOADABLE -> {
                 availability = "DOWNLOAD_REQUIRED"
                 supported = true
                 modelName = ON_DEVICE_MODEL_NAME
                 statusMessage = "Gemini Nano is supported on this device and ready to download via AICore."
             }
-            OnDeviceModelStatus.DOWNLOADING -> {
+            onDeviceStatus == OnDeviceModelStatus.DOWNLOADING -> {
                 availability = "DOWNLOADING"
                 supported = true
                 modelName = ON_DEVICE_MODEL_NAME
                 statusMessage = "Gemini Nano on-device weights are currently downloading via AICore."
             }
-            OnDeviceModelStatus.UNAVAILABLE -> {
+            onDeviceStatus == OnDeviceModelStatus.UNAVAILABLE -> {
                 availability = "UNSUPPORTED_DEVICE"
                 supported = false
-                statusMessage = if (hybridAvailable) {
-                    "Gemini Nano is unavailable on this hardware. Deterministic local rules or explicit-consent hybrid cloud inference can be used."
-                } else {
-                    "Gemini Nano is unavailable on this hardware; deterministic local rules are active."
+                statusMessage = when {
+                    !aiCoreInstalled ->
+                        "Android AICore is not supported on this device. Download the offline MediaPipe model (~1.6 GB) or configure a Gemini API key in AI Setup."
+                    else ->
+                        "Gemini Nano is not supported on this device's hardware. Download the offline MediaPipe model (~1.6 GB) or configure a Gemini API key in AI Setup."
                 }
             }
-            null -> {
+            else -> {
                 availability = "TEMPORARILY_UNAVAILABLE"
                 supported = false
-                statusMessage = "Unable to query Android AICore status right now; deterministic local rules remain available."
+                val reason = checkError?.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: checkError?.javaClass?.simpleName
+                    ?: "unknown error"
+                statusMessage = if (!hybridAvailable) {
+                    "AICore/Gemini Nano unavailable ($reason). Download the offline MediaPipe model (~1.6 GB, no AICore needed) or configure a Gemini API key in AI Setup."
+                } else {
+                    "Unable to query Android AICore ($reason). Download the offline MediaPipe model (~1.6 GB) or configure a Gemini API key in AI Setup."
+                }
             }
         }
 
@@ -126,6 +170,7 @@ internal class LoganAiEngine(private val context: Context) {
             put("availability", availability)
             put("platform", "android-capacitor")
             put("geminiNanoSupported", supported)
+            put("localMediaPipeReady", localMediaPipeReady)
             put("hybridAvailable", hybridAvailable)
             put("modelName", modelName ?: org.json.JSONObject.NULL)
             put("modelVersion", modelVersion ?: org.json.JSONObject.NULL)
@@ -185,10 +230,17 @@ internal class LoganAiEngine(private val context: Context) {
                         }
                         is DownloadStatus.DownloadFailed -> {
                             activeDownloadPercent = null
+                            val ex = (state as Any).let { s ->
+                                try {
+                                    s.javaClass.getMethod("getException").invoke(s) as? Throwable
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                            }
                             throw NativeAiException(
                                 "MODEL_UNAVAILABLE",
-                                state.exception.localizedMessage ?: "On-device model download failed.",
-                                state.exception
+                                ex?.localizedMessage ?: "On-device model download failed.",
+                                ex
                             )
                         }
                     }
@@ -202,19 +254,55 @@ internal class LoganAiEngine(private val context: Context) {
             getRuntimeStatus()
         }
 
+    suspend fun downloadLocalMediaPipeModel(
+        customUrl: String?,
+        onProgress: (percent: Int, downloadedMb: Int, totalMb: Int, status: String) -> Unit
+    ): JSObject = withContext(Dispatchers.IO) {
+        val url = customUrl?.takeIf { it.isNotBlank() } ?: MediaPipeLocalLlm.DEFAULT_MODEL_URL
+        activeLocalDownloadPercent = 0
+        try {
+            mediaPipeLocalLlm.downloadModel(url) { pct, downloadedMb, totalMb, status ->
+                activeLocalDownloadPercent = pct
+                onProgress(pct, downloadedMb, totalMb, status)
+            }
+        } finally {
+            activeLocalDownloadPercent = null
+        }
+        getRuntimeStatus()
+    }
+
+    suspend fun importLocalMediaPipeModel(uri: Uri): JSObject = withContext(Dispatchers.IO) {
+        mediaPipeLocalLlm.importFromUri(uri)
+        getRuntimeStatus()
+    }
+
+    suspend fun deleteLocalMediaPipeModel(): JSObject = withContext(Dispatchers.IO) {
+        mediaPipeLocalLlm.deleteModel()
+        getRuntimeStatus()
+    }
+
     suspend fun warmUp(): JSObject = withContext(Dispatchers.IO) {
         val started = SystemClock.elapsedRealtime()
         val current = try {
             FirebaseAIOnDevice.checkStatus()
-        } catch (t: Throwable) {
-            throw NativeAiException("MODEL_UNAVAILABLE", "AICore unavailable on this device.", t)
+        } catch (_: Throwable) {
+            null
+        }
+
+        if (current != OnDeviceModelStatus.AVAILABLE && mediaPipeLocalLlm.isModelDownloaded()) {
+            val latency = mediaPipeLocalLlm.warmUp()
+            return@withContext JSObject().apply {
+                put("warmedUp", true)
+                put("latencyMs", latency)
+                put("message", "Offline MediaPipe model warmed up in ${latency}ms.")
+            }
         }
 
         if (current == OnDeviceModelStatus.DOWNLOADING) {
             throw NativeAiException("MODEL_DOWNLOADING", "Gemini Nano model download is still in progress.")
         }
         if (current != OnDeviceModelStatus.AVAILABLE) {
-            throw NativeAiException("MODEL_UNAVAILABLE", "Gemini Nano model must be downloaded before warm-up.")
+            throw NativeAiException("MODEL_UNAVAILABLE", "On-device model must be downloaded before warm-up.")
         }
         if (!isFirebaseConfigured()) {
             throw NativeAiException(
@@ -263,8 +351,45 @@ internal class LoganAiEngine(private val context: Context) {
         }
 
         val firebaseReady = isFirebaseConfigured()
+        val localMediaPipeReady = mediaPipeLocalLlm.isModelDownloaded()
 
         if (mode == "LOCAL_ONLY") {
+            if (onDeviceStatus != OnDeviceModelStatus.AVAILABLE && localMediaPipeReady) {
+                val started = SystemClock.elapsedRealtime()
+                val compactLog = if (sanitizedLog.length > 1400) {
+                    sanitizedLog.take(700) + "\n...[truncated for local context window]...\n" + sanitizedLog.takeLast(650)
+                } else {
+                    sanitizedLog
+                }
+                val prompt = DiagnosisContractMapper.buildCompactLocalPrompt(
+                    sanitizedLog = compactLog,
+                    userQuestion = userQuestion,
+                    summary = preprocessingSummary
+                )
+                val rawResponse = mediaPipeLocalLlm.generateResponse(prompt)
+                val diagnosis = try {
+                    DiagnosisContractMapper.parseAndNormalizeDiagnosis(
+                        rawText = rawResponse,
+                        fallbackCategory = preprocessingSummary.primaryCategory
+                    )
+                } catch (t: Throwable) {
+                    throw NativeAiException(
+                        "INVALID_RESPONSE",
+                        t.localizedMessage ?: "Offline model response did not match StructuredDiagnosis schema.",
+                        t
+                    )
+                }
+                val elapsedMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
+                return@withContext JSObject().apply {
+                    put("diagnosis", diagnosis)
+                    put("inferenceSource", "ON_DEVICE")
+                    put("modeUsed", mode)
+                    put("elapsedMs", elapsedMs)
+                    put("modelName", MediaPipeLocalLlm.DEFAULT_MODEL_NAME)
+                    put("isSampleData", false)
+                    put("caveatNotice", "Analyzed 100% offline on this device using MediaPipe LLM.")
+                }
+            }
             if (onDeviceStatus == OnDeviceModelStatus.DOWNLOADING) {
                 throw NativeAiException(
                     "MODEL_DOWNLOADING",
@@ -274,7 +399,7 @@ internal class LoganAiEngine(private val context: Context) {
             if (onDeviceStatus != OnDeviceModelStatus.AVAILABLE) {
                 throw NativeAiException(
                     "MODEL_UNAVAILABLE",
-                    "Gemini Nano is not ready on this device."
+                    "On-device AI model is not ready on this device."
                 )
             }
             if (!firebaseReady) {

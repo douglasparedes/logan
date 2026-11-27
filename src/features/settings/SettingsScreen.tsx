@@ -15,11 +15,13 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 interface SettingsScreenProps {
   settings: AppSettings;
   runtimeStatus: RuntimeStatus | null;
+  downloadProgress: number | null;
   storageStats: StorageStats | null;
   onUpdateSettings: (next: AppSettings) => void;
   onRefreshRuntime: () => Promise<void> | void;
   onDownloadModel: () => Promise<void> | void;
   onWarmUpModel: () => Promise<void> | void;
+  onOpenAiSetup: () => void;
   onExportAllData: () => void;
   onClearHistory: () => void;
   onDeleteAllLocalData: () => void;
@@ -46,11 +48,13 @@ function formatAvailabilityLabel(availability?: RuntimeAvailabilityStatus): stri
 export function SettingsScreen({
   settings,
   runtimeStatus,
+  downloadProgress,
   storageStats,
   onUpdateSettings,
   onRefreshRuntime,
   onDownloadModel,
   onWarmUpModel,
+  onOpenAiSetup,
   onExportAllData,
   onClearHistory,
   onDeleteAllLocalData,
@@ -211,6 +215,13 @@ export function SettingsScreen({
 
           <div className="flex flex-wrap items-center gap-2">
             <Button
+              variant="primary"
+              size="sm"
+              onClick={onOpenAiSetup}
+            >
+              {settings.geminiApiKey?.trim() ? 'Manage AI Setup & API Key' : 'Set up AI / Gemini API Key'}
+            </Button>
+            <Button
               variant="secondary"
               size="sm"
               disabled={isRefreshingRuntime}
@@ -228,7 +239,9 @@ export function SettingsScreen({
               disabled={!canDownloadModel || isDownloadingModel}
               onClick={handleDownloadClick}
             >
-              {isDownloadingModel ? 'Downloading...' : 'Download model'}
+              {isDownloadingModel
+                ? `Downloading${downloadProgress !== null ? ` (${downloadProgress}%)` : '...'}`
+                : 'Download model'}
             </Button>
             <Button
               variant="secondary"
@@ -239,6 +252,11 @@ export function SettingsScreen({
               {isWarmingUpModel ? 'Warming up...' : 'Warm up model'}
             </Button>
           </div>
+          {settings.geminiApiKey?.trim() && (
+            <p className="text-xs text-[#0e7c66] dark:text-[#259d84]">
+              Gemini API key configured for sanitized cloud analysis (gemini-2.5-flash).
+            </p>
+          )}
         </div>
       </section>
 

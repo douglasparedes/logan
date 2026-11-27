@@ -9,7 +9,11 @@ import {
 } from '../../core/domain/types';
 import { LoganAIError, type AIErrorCode } from '../../core/interfaces/ai';
 import { parseLogContent, runDeterministicDiagnosis } from '../../processing';
-import type { LoganAiNativePlugin, PlatformAdapter } from '../native-ai/nativeContract';
+import type {
+  LocalModelDownloadProgress,
+  LoganAiNativePlugin,
+  PlatformAdapter,
+} from '../native-ai/nativeContract';
 
 export const LoganAiPlugin = registerPlugin<LoganAiNativePlugin>('LoganAi');
 
@@ -151,6 +155,73 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     }
     try {
       return await plugin.warmUp();
+    } catch (err) {
+      throw mapNativeError(err, 'MODEL_UNAVAILABLE');
+    }
+  }
+
+  async openAiCorePlayStore(): Promise<void> {
+    const plugin = this.getPlugin();
+    if (plugin?.openAiCorePlayStore) {
+      await plugin.openAiCorePlayStore();
+    }
+  }
+
+  async downloadLocalModel(
+    onProgress?: (progress: LocalModelDownloadProgress) => void,
+    url?: string
+  ): Promise<RuntimeStatus> {
+    const plugin = this.getPlugin();
+    if (!plugin?.downloadLocalModel) {
+      throw new LoganAIError(
+        'NATIVE_PLUGIN_UNAVAILABLE',
+        'Offline MediaPipe model download requires the native Android build.'
+      );
+    }
+
+    let handle: { remove: () => Promise<void> } | undefined;
+    if (plugin.addListener && onProgress) {
+      handle = await plugin.addListener('localModelDownloadProgress', (ev) => {
+        onProgress(ev);
+      });
+    }
+
+    try {
+      return await plugin.downloadLocalModel(url ? { url } : undefined);
+    } catch (err) {
+      throw mapNativeError(err, 'MODEL_UNAVAILABLE');
+    } finally {
+      if (handle) {
+        await handle.remove();
+      }
+    }
+  }
+
+  async importLocalModel(): Promise<RuntimeStatus> {
+    const plugin = this.getPlugin();
+    if (!plugin?.importLocalModel) {
+      throw new LoganAIError(
+        'NATIVE_PLUGIN_UNAVAILABLE',
+        'Importing a local .task model requires the native Android build.'
+      );
+    }
+    try {
+      return await plugin.importLocalModel();
+    } catch (err) {
+      throw mapNativeError(err, 'MODEL_UNAVAILABLE');
+    }
+  }
+
+  async deleteLocalModel(): Promise<RuntimeStatus> {
+    const plugin = this.getPlugin();
+    if (!plugin?.deleteLocalModel) {
+      throw new LoganAIError(
+        'NATIVE_PLUGIN_UNAVAILABLE',
+        'Removing the offline model requires the native Android build.'
+      );
+    }
+    try {
+      return await plugin.deleteLocalModel();
     } catch (err) {
       throw mapNativeError(err, 'MODEL_UNAVAILABLE');
     }

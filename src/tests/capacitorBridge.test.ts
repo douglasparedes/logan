@@ -10,10 +10,12 @@ import {
   SecretCategory,
   SeverityLevel,
   StepPriority,
+  isAiConfigured,
   type AnalysisRequest,
   type SavedAnalysis,
 } from '../core/domain/types';
 import { LoganAIError } from '../core/interfaces/ai';
+import { LoganAIService } from '../ai/orchestration/loganAIService';
 import { CapacitorNativeAdapter } from '../platform/capacitor/capacitorNativeAdapter';
 import type { LoganAiNativePlugin } from '../platform/native-ai/nativeContract';
 import { CapacitorSqlCipherRepository } from '../storage/repositories/capacitorSqlCipherRepository';
@@ -211,4 +213,53 @@ test('CapacitorSqlCipherRepository delegates CRUD and merges default settings', 
   const stats = await repo.getStorageStats();
   assert.equal(stats.engine, 'SQLCipher (Android)');
   assert.equal(stats.encryptedAtRest, true);
+});
+
+test('isAiConfigured requires Gemini Nano AVAILABLE, Gemini API key, or permitted Firebase Hybrid', () => {
+  assert.equal(isAiConfigured(DEFAULT_APP_SETTINGS, null), false);
+  assert.equal(
+    isAiConfigured(DEFAULT_APP_SETTINGS, {
+      availability: RuntimeAvailabilityStatus.UNSUPPORTED_DEVICE,
+      platform: 'android-capacitor',
+      geminiNanoSupported: false,
+      hybridAvailable: false,
+      modelName: null,
+      modelVersion: null,
+      downloadProgressPercent: null,
+      statusMessage: 'Unsupported',
+      lastCheckedAt: new Date().toISOString(),
+    }),
+    false
+  );
+  assert.equal(
+    isAiConfigured(
+      { ...DEFAULT_APP_SETTINGS, geminiApiKey: 'AIza-test-key' },
+      null
+    ),
+    true
+  );
+  assert.equal(
+    isAiConfigured(DEFAULT_APP_SETTINGS, {
+      availability: RuntimeAvailabilityStatus.AVAILABLE,
+      platform: 'android-capacitor',
+      geminiNanoSupported: true,
+      hybridAvailable: false,
+      modelName: 'gemini-nano',
+      modelVersion: 'AICore',
+      downloadProgressPercent: 100,
+      statusMessage: 'Ready',
+      lastCheckedAt: new Date().toISOString(),
+    }),
+    true
+  );
+});
+
+test('LoganAIService enforces explicit cloud consent even when geminiApiKey is provided', async () => {
+  const service = new LoganAIService();
+  const req = makeRequest(InferenceMode.HYBRID_ALLOWED, false);
+  req.geminiApiKey = 'AIza-test-key';
+  await assert.rejects(
+    () => service.analyze(req),
+    (err: unknown) => err instanceof LoganAIError && err.code === 'CLOUD_CONSENT_REQUIRED'
+  );
 });

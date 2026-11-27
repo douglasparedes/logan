@@ -3,6 +3,7 @@ import {
   DEFAULT_APP_SETTINGS,
   InferenceMode,
   InferenceSource,
+  isAiConfigured,
   type AnalysisResult,
   type AppSettings,
   type LogPreprocessingMetadata,
@@ -15,6 +16,7 @@ import {
 import { LoganAIError, type AIErrorCode } from '../core/interfaces/ai';
 import type { StorageStats } from '../core/interfaces/storage';
 import { loganAI } from '../ai/orchestration/loganAIService';
+import type { LocalModelDownloadProgress } from '../platform/native-ai/nativeContract';
 import {
   applyRedactions,
   detectSensitiveData,
@@ -44,6 +46,7 @@ import { AnalysisProgressScreen } from '../features/diagnosis/AnalysisProgressSc
 import { DiagnosisReportScreen } from '../features/diagnosis/DiagnosisReportScreen';
 import { HistoryScreen } from '../features/history/HistoryScreen';
 import { SettingsScreen } from '../features/settings/SettingsScreen';
+import { AiSetupScreen } from '../features/ai-setup/AiSetupScreen';
 
 const INITIAL_SCAN_STAGES: ScanStageState[] = [
   { id: 'reading', label: 'Reading log content', status: 'pending' },
@@ -86,6 +89,8 @@ export default function App() {
   const [reportOrigin, setReportOrigin] = useState<'analysis' | 'history'>('analysis');
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
+  const [localModelProgress, setLocalModelProgress] = useState<LocalModelDownloadProgress | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -175,7 +180,11 @@ export default function App() {
     const nextSettings = { ...settings, onboardingCompleted: true };
     setSettings(nextSettings);
     await repo.saveSettings(nextSettings);
-    setRoute('dashboard');
+    if (!isAiConfigured(nextSettings, runtimeStatus)) {
+      setRoute('ai-setup');
+    } else {
+      setRoute('dashboard');
+    }
   };
 
   const handleUpdateSettings = async (next: AppSettings) => {
@@ -184,7 +193,7 @@ export default function App() {
     showToast('success', 'Settings updated.');
   };
 
-  const handleStartNewAnalysis = () => {
+  const startAnalysisFlow = () => {
     setRawLog('');
     setUserQuestion('');
     setFindings([]);
@@ -196,6 +205,15 @@ export default function App() {
     setSelectedMode(settings.defaultInferenceMode);
     setExplicitCloudConsent(false);
     setRoute('new-analysis');
+  };
+
+  const handleStartNewAnalysis = () => {
+    if (!isAiConfigured(settings, runtimeStatus)) {
+      showToast('info', 'Set up Gemini Nano or a Gemini API key before analyzing logs.');
+      setRoute('ai-setup');
+      return;
+    }
+    startAnalysisFlow();
   };
 
   const handleRunScan = async () => {
@@ -273,6 +291,7 @@ export default function App() {
         preprocessing,
         securitySummary,
         explicitCloudConsent: modeToUse === InferenceMode.LOCAL_ONLY ? false : explicitCloudConsent,
+        geminiApiKey: settings.geminiApiKey,
         signal: controller.signal,
       });
 
@@ -415,12 +434,17 @@ export default function App() {
   };
 
   const handleDownloadModel = async () => {
+    setDownloadProgress(0);
     try {
-      const updated = await loganAI.downloadModel();
+      const updated = await loganAI.downloadModel((percent) => {
+        setDownloadProgress(percent);
+      });
       setRuntimeStatus(updated);
-      showToast('success', 'Model status updated.');
+      showToast('success', 'Gemini Nano model downloaded.');
     } catch (err) {
       showToast('info', err instanceof Error ? err.message : 'Model download unavailable.');
+    } finally {
+      setDownloadProgress(null);
     }
   };
 
@@ -430,6 +454,49 @@ export default function App() {
       showToast('success', res.message);
     } catch (err) {
       showToast('info', err instanceof Error ? err.message : 'Warm-up unavailable.');
+    }
+  };
+
+  const handleOpenAiCorePlayStore = async () => {
+    try {
+      await loganAI.openAiCorePlayStore();
+    } catch (err) {
+      showToast('info', err instanceof Error ? err.message : 'Unable to open Google Play Store.');
+    }
+  };
+
+  const handleDownloadLocalModel = async () => {
+    setLocalModelProgress({ percent: 0, downloadedMb: 0, totalMb: 0, status: 'downloading' });
+    try {
+      const updated = await loganAI.downloadLocalModel((progress) => {
+        setLocalModelProgress(progress);
+      });
+      setRuntimeStatus(updated);
+      showToast('success', 'Offline MediaPipe model downloaded and ready.');
+    } catch (err) {
+      showToast('info', err instanceof Error ? err.message : 'Offline model download failed.');
+    } finally {
+      setLocalModelProgress(null);
+    }
+  };
+
+  const handleImportLocalModel = async () => {
+    try {
+      const updated = await loganAI.importLocalModel();
+      setRuntimeStatus(updated);
+      showToast('success', 'Offline MediaPipe model imported and ready.');
+    } catch (err) {
+      showToast('info', err instanceof Error ? err.message : 'Model import cancelled or failed.');
+    }
+  };
+
+  const handleDeleteLocalModel = async () => {
+    try {
+      const updated = await loganAI.deleteLocalModel();
+      setRuntimeStatus(updated);
+      showToast('info', 'Offline model removed from device.');
+    } catch (err) {
+      showToast('info', err instanceof Error ? err.message : 'Unable to remove offline model.');
     }
   };
 
@@ -499,6 +566,8 @@ export default function App() {
         };
       case 'new-analysis':
         return { title: 'Step 1 of 3 · Input' };
+      case 'ai-setup':
+        return { title: 'AI Setup', onBack: () => setRoute('dashboard') };
       case 'history':
         return { title: 'History' };
       case 'settings':
@@ -538,11 +607,33 @@ export default function App() {
         {route === 'dashboard' && (
           <DashboardScreen
             runtimeStatus={runtimeStatus}
+            aiReady={isAiConfigured(settings, runtimeStatus)}
+            hasGeminiApiKey={Boolean(settings.geminiApiKey?.trim())}
             recentAnalyses={analyses}
             onStartNewAnalysis={handleStartNewAnalysis}
+            onOpenAiSetup={() => setRoute('ai-setup')}
             onOpenHistory={() => setRoute('history')}
             onOpenSettings={() => setRoute('settings')}
             onSelectAnalysis={handleOpenSavedAnalysis}
+          />
+        )}
+
+        {route === 'ai-setup' && (
+          <AiSetupScreen
+            settings={settings}
+            runtimeStatus={runtimeStatus}
+            downloadProgress={downloadProgress}
+            localModelProgress={localModelProgress}
+            onRefreshRuntime={refreshRuntime}
+            onDownloadModel={handleDownloadModel}
+            onDownloadLocalModel={handleDownloadLocalModel}
+            onImportLocalModel={handleImportLocalModel}
+            onDeleteLocalModel={handleDeleteLocalModel}
+            onWarmUpModel={handleWarmUpModel}
+            onOpenAiCorePlayStore={handleOpenAiCorePlayStore}
+            onUpdateSettings={handleUpdateSettings}
+            onContinueToAnalysis={() => startAnalysisFlow()}
+            onBackToDashboard={() => setRoute('dashboard')}
           />
         )}
 
@@ -593,6 +684,7 @@ export default function App() {
             selectedMode={selectedMode}
             explicitCloudConsent={explicitCloudConsent}
             cloudFallbackPermitted={settings.cloudFallbackPermitted}
+            hasGeminiApiKey={Boolean(settings.geminiApiKey?.trim())}
             runtimeStatus={runtimeStatus}
             activeRedactionCount={redactionResult.activeRedactionCount}
             restoredCount={redactionResult.restoredCount}
@@ -675,11 +767,13 @@ export default function App() {
           <SettingsScreen
             settings={settings}
             runtimeStatus={runtimeStatus}
+            downloadProgress={downloadProgress}
             storageStats={storageStats}
             onUpdateSettings={handleUpdateSettings}
             onRefreshRuntime={refreshRuntime}
             onDownloadModel={handleDownloadModel}
             onWarmUpModel={handleWarmUpModel}
+            onOpenAiSetup={() => setRoute('ai-setup')}
             onExportAllData={handleExportAllData}
             onClearHistory={handleClearHistory}
             onDeleteAllLocalData={handleDeleteAllLocalData}

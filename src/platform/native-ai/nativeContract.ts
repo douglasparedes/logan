@@ -16,10 +16,21 @@ import type { HistoryQuery, StorageStats } from '../../core/interfaces/storage';
  * This interface is implemented natively in Kotlin on Android and bridged via
  * Capacitor `registerPlugin<LoganAiNativePlugin>('LoganAi')`.
  */
+export interface LocalModelDownloadProgress {
+  percent: number;
+  downloadedMb: number;
+  totalMb: number;
+  status: string;
+}
+
 export interface LoganAiNativePlugin {
   getRuntimeStatus(): Promise<RuntimeStatus>;
   downloadModel(): Promise<RuntimeStatus>;
+  downloadLocalModel?(payload?: { url?: string }): Promise<RuntimeStatus>;
+  importLocalModel?(): Promise<RuntimeStatus>;
+  deleteLocalModel?(): Promise<RuntimeStatus>;
   warmUp(): Promise<{ warmedUp: boolean; latencyMs: number; message: string }>;
+  openAiCorePlayStore?(): Promise<void>;
   analyze(payload: {
     sanitizedLog: string;
     mode: AnalysisRequest['mode'];
@@ -35,6 +46,10 @@ export interface LoganAiNativePlugin {
   addListener?(
     eventName: 'modelDownloadProgress',
     listenerFunc: (event: { percent: number; status: string }) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener?(
+    eventName: 'localModelDownloadProgress',
+    listenerFunc: (event: LocalModelDownloadProgress) => void
   ): Promise<{ remove: () => Promise<void> }>;
 
   // Native encrypted SQLCipher persistence

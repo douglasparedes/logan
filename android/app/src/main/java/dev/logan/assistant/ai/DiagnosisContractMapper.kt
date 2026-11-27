@@ -76,12 +76,30 @@ internal object DiagnosisContractMapper {
         return sb.toString()
     }
 
+    fun buildCompactLocalPrompt(
+        sanitizedLog: String,
+        userQuestion: String?,
+        summary: PreprocessingSummary
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("Analyze this sanitized log and return ONLY valid raw JSON (no markdown, no escaping, concise 1-sentence fields):")
+        sb.appendLine("""{"title":"string","summary":"string","severity":"critical|high|medium|low|info","category":"Database|Network|Authentication|Runtime Exception|HTTP / API|Timeout|Deployment / Container|Configuration|General Error","probableCauses":[{"title":"string","explanation":"string","confidence":"high|medium|low","isHypothesis":true}],"evidence":[{"startLine":1,"endLine":1,"explanation":"string","excerpt":"string"}],"recommendedSteps":[{"title":"string","explanation":"string","priority":"immediate|high|medium|low"}],"missingContext":[],"securityFindings":[],"caveats":[],"undeterminedRootCause":false}""")
+        val exceptionSummary = if (summary.exceptions.isEmpty()) "none" else summary.exceptions.joinToString(", ")
+        sb.appendLine("Summary: ${summary.lineCount} lines, ${summary.errorLineCount} errors, category=${summary.primaryCategory}, exceptions=$exceptionSummary.")
+        if (!userQuestion.isNullOrBlank()) {
+            sb.appendLine("Question: ${userQuestion.trim()}")
+        }
+        sb.appendLine("--- LOG ---")
+        sb.appendLine(sanitizedLog)
+        sb.appendLine("--- END ---")
+        return sb.toString()
+    }
+
     fun parseAndNormalizeDiagnosis(
         rawText: String,
         fallbackCategory: String
     ): JSObject {
-        val jsonString = extractJsonObject(rawText)
-        val raw = JSONObject(jsonString)
+        val raw = parseJsonResiliently(rawText)
 
         val title = raw.optString("title", "").trim()
         val summary = raw.optString("summary", "").trim()
@@ -119,6 +137,67 @@ internal object DiagnosisContractMapper {
         }
     }
 
+    private fun parseJsonResiliently(text: String): JSONObject {
+        var candidate = extractJsonObject(text)
+        if (candidate.startsWith("{\\n") || candidate.startsWith("{\\\"")) {
+            candidate = candidate
+                .replace("\\n", "\n")
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+        }
+        try {
+            return JSONObject(candidate)
+        } catch (_: Throwable) {
+            val repaired = repairTruncatedJson(candidate)
+            return JSONObject(repaired)
+        }
+    }
+
+    private fun repairTruncatedJson(json: String): String {
+        val sb = StringBuilder(json.trimEnd())
+        var inString = false
+        var escaped = false
+        val stack = ArrayDeque<Char>()
+
+        for (ch in sb) {
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (ch == '\\' && inString) {
+                escaped = true
+                continue
+            }
+            if (ch == '"') {
+                inString = !inString
+                continue
+            }
+            if (!inString) {
+                when (ch) {
+                    '{', '[' -> stack.addLast(ch)
+                    '}' -> if (stack.lastOrNull() == '{') stack.removeLast()
+                    ']' -> if (stack.lastOrNull() == '[') stack.removeLast()
+                }
+            }
+        }
+
+        if (inString) {
+            sb.append('"')
+        }
+        while (sb.isNotEmpty() && (sb.last() == ',' || sb.last() == ':')) {
+            if (sb.last() == ':') {
+                sb.append("null")
+                break
+            }
+            sb.deleteCharAt(sb.length - 1)
+        }
+        while (stack.isNotEmpty()) {
+            val open = stack.removeLast()
+            sb.append(if (open == '{') '}' else ']')
+        }
+        return sb.toString()
+    }
+
     private fun extractJsonObject(text: String): String {
         val trimmed = text.trim()
             .removePrefix("```json")
@@ -126,11 +205,14 @@ internal object DiagnosisContractMapper {
             .removeSuffix("```")
             .trim()
         val firstBrace = trimmed.indexOf('{')
-        val lastBrace = trimmed.lastIndexOf('}')
-        if (firstBrace < 0 || lastBrace <= firstBrace) {
+        if (firstBrace < 0) {
             throw IllegalArgumentException("Model response did not contain a valid JSON object.")
         }
-        return trimmed.substring(firstBrace, lastBrace + 1)
+        val lastBrace = trimmed.lastIndexOf('}')
+        if (lastBrace > firstBrace) {
+            return trimmed.substring(firstBrace, lastBrace + 1)
+        }
+        return trimmed.substring(firstBrace)
     }
 
     private fun normalizeCauses(arr: JSONArray?): JSArray {

@@ -1,5 +1,6 @@
 export type AppRoute =
   | 'onboarding'
+  | 'ai-setup'
   | 'dashboard'
   | 'new-analysis'
   | 'security-scan'

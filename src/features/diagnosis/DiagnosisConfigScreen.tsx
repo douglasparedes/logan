@@ -10,6 +10,7 @@ interface DiagnosisConfigScreenProps {
   selectedMode: InferenceMode;
   explicitCloudConsent: boolean;
   cloudFallbackPermitted: boolean;
+  hasGeminiApiKey: boolean;
   runtimeStatus: RuntimeStatus | null;
   activeRedactionCount: number;
   restoredCount: number;
@@ -24,6 +25,7 @@ export function DiagnosisConfigScreen({
   selectedMode,
   explicitCloudConsent,
   cloudFallbackPermitted,
+  hasGeminiApiKey,
   runtimeStatus,
   activeRedactionCount,
   restoredCount,
@@ -140,11 +142,11 @@ export function DiagnosisConfigScreen({
             </div>
           ) : (
             <>
-              {!runtimeStatus?.hybridAvailable && (
+              {!runtimeStatus?.hybridAvailable && !hasGeminiApiKey && (
                 <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-400">
                   <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                   <span className="leading-relaxed">
-                    Firebase AI Logic hybrid inference requires the native Android Capacitor build with App Check configured. In browser preview, attempting hybrid analysis will report native plugin unavailability and let you switch cleanly to deterministic local rules.
+                    Neither Firebase AI Logic nor a Gemini API key is configured. Set up a Gemini API key in Settings to run cloud Gemini analysis.
                   </span>
                 </div>
               )}
