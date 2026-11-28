@@ -85,6 +85,7 @@ export function buildSanitizedExportPayload(params: {
       elapsedMs: params.result.elapsedMs,
       isSampleData: params.result.isSampleData,
       diagnosis: params.result.diagnosis,
+      investigation: params.result.investigation ?? null,
       sanitizedLog: params.sanitizedLog,
     },
     null,

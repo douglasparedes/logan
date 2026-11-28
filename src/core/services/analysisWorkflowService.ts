@@ -9,10 +9,12 @@ import {
   type SecretFinding,
 } from '../domain/types';
 import type { AnalysisRepository } from '../interfaces/storage';
+import { structuredDiagnosisToInvestigation } from '../../ai/schemas/investigationSchema';
 import {
   addManualRedactionFindings,
   applyRedactions,
   buildCloudSafeLog,
+  sanitizeSourceName,
 } from '../../processing';
 
 export function updateFindingAndRecompute(
@@ -40,6 +42,7 @@ export function appendManualRedactionAndRecompute(
 export function buildSavedAnalysisBundle(params: {
   existingId: string | null;
   createdAt?: string;
+  sourceName?: string;
   rawLog: string;
   findings: SecretFinding[];
   redactionResult: RedactionResult;
@@ -52,13 +55,36 @@ export function buildSavedAnalysisBundle(params: {
 
   // Ensure stored sanitizedLog never contains unapproved raw secrets even if inspected locally
   const safeSanitizedLog = buildCloudSafeLog(params.rawLog, params.findings);
+  const cleanSourceName = sanitizeSourceName(
+    params.sourceName || params.activeResult.sourceName
+  );
+
+  // Ensure persisted investigation carries zero raw secrets
+  const investigation =
+    params.activeResult.investigation ??
+    structuredDiagnosisToInvestigation({
+      id,
+      createdAt: now,
+      diagnosis: params.activeResult.diagnosis,
+      sanitizedLog: safeSanitizedLog,
+      sourceName: cleanSourceName,
+      inferenceSource: params.activeResult.inferenceSource,
+      localEngine: params.activeResult.localEngine,
+      modeUsed: params.activeResult.modeUsed,
+      modelName: params.activeResult.modelName,
+      elapsedMs: params.activeResult.elapsedMs,
+      caveatNotice: params.activeResult.caveatNotice,
+      secretFindings: params.findings,
+    });
 
   const saved: SavedAnalysis = {
     id,
     title: params.activeResult.diagnosis.title,
+    sourceName: cleanSourceName,
     originalLog: params.saveOriginalLogsLocally ? params.rawLog : undefined,
     sanitizedLog: safeSanitizedLog,
     diagnosis: params.activeResult.diagnosis,
+    investigation,
     severity: params.activeResult.diagnosis.severity,
     category: params.activeResult.diagnosis.category,
     inferenceSource: params.activeResult.inferenceSource,
@@ -106,15 +132,34 @@ export function hydrateSavedAnalysisRecord(
     falsePositiveCount: 0,
   };
 
+  const modeUsed =
+    resolved.modeUsed ??
+    (resolved.inferenceSource === InferenceSource.IN_CLOUD
+      ? InferenceMode.CLOUD_ONLY
+      : InferenceMode.LOCAL_ONLY);
+
+  const investigation =
+    resolved.investigation ??
+    structuredDiagnosisToInvestigation({
+      id: resolved.id,
+      createdAt: resolved.createdAt,
+      diagnosis: resolved.diagnosis,
+      sanitizedLog: resolved.sanitizedLog,
+      sourceName: resolved.sourceName,
+      inferenceSource: resolved.inferenceSource,
+      localEngine: resolved.localEngine,
+      modeUsed,
+      modelName: resolved.modelName,
+      elapsedMs: resolved.elapsedMs,
+    });
+
   const result: AnalysisResult = {
     diagnosis: resolved.diagnosis,
+    investigation,
+    sourceName: resolved.sourceName,
     inferenceSource: resolved.inferenceSource,
     localEngine: resolved.localEngine,
-    modeUsed:
-      resolved.modeUsed ??
-      (resolved.inferenceSource === InferenceSource.IN_CLOUD
-        ? InferenceMode.HYBRID_ALLOWED
-        : InferenceMode.LOCAL_ONLY),
+    modeUsed,
     elapsedMs: resolved.elapsedMs,
     modelName: resolved.modelName,
     isSampleData: false,
@@ -135,15 +180,21 @@ export async function mergePulledCloudHistory(params: {
     await repo.saveAnalysis(item, []);
   }
 
-  if (cloudPrefs && cloudPrefs.customPatterns) {
+  if (cloudPrefs && (cloudPrefs.customPatterns || cloudPrefs.preferredCloudModel)) {
     const mergedPatterns = [...currentSettings.customPatterns];
     const seen = new Set(mergedPatterns.map((p) => p.id));
-    for (const p of cloudPrefs.customPatterns) {
+    for (const p of cloudPrefs.customPatterns ?? []) {
       if (!seen.has(p.id)) {
         mergedPatterns.push(p);
       }
     }
-    const nextSettings: AppSettings = { ...currentSettings, customPatterns: mergedPatterns };
+    const nextSettings: AppSettings = {
+      ...currentSettings,
+      customPatterns: mergedPatterns,
+      ...(cloudPrefs.preferredCloudModel
+        ? { preferredCloudModel: cloudPrefs.preferredCloudModel }
+        : {}),
+    };
     await repo.saveSettings(nextSettings);
     return nextSettings;
   }

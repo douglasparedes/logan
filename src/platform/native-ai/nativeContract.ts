@@ -1,4 +1,9 @@
 import type {
+  CloudFunctionCall,
+  CloudFunctionResponseInput,
+} from '../../ai/investigator/cloudInvestigator';
+import type { InvestigationUsageMetadata } from '../../core/domain/investigationTypes';
+import type {
   AnalysisRequest,
   AnalysisResult,
   AppSettings,
@@ -13,13 +18,23 @@ import type { HistoryQuery, StorageStats } from '../../core/interfaces/storage';
  * Contract for the custom Kotlin Capacitor plugin (`LoganAiPlugin`)
  * wrapping Android AICore (Gemini Nano via ML Kit GenAI & Firebase AI Logic),
  * separate optional Gemma 3 1B IT (`int4`, GPU/CPU) MediaPipe fallback,
- * App Check, Remote Config, and SQLCipher + Android Keystore local encrypted persistence.
+ * App Check, Remote Config, controlled cloud investigation turns, temp share file creation,
+ * and SQLCipher + Android Keystore local encrypted persistence.
  */
 export interface LocalModelDownloadProgress {
   percent: number;
   downloadedMb: number;
   totalMb: number;
   status: string;
+}
+
+export interface NativeCloudTurnResult {
+  sessionId: string;
+  text?: string;
+  functionCalls?: CloudFunctionCall[];
+  inferenceSource: 'ON_DEVICE' | 'IN_CLOUD';
+  modelName?: string;
+  usageMetadata?: InvestigationUsageMetadata;
 }
 
 export interface LoganAiNativePlugin {
@@ -49,6 +64,27 @@ export interface LoganAiNativePlugin {
     };
     explicitCloudConsent: boolean;
   }): Promise<AnalysisResult>;
+
+  // Multi-step ONLY_IN_CLOUD session methods via Android Firebase AI Logic + Play Integrity App Check
+  cloudStartSession?(payload: {
+    modelName: string;
+    systemInstruction: string;
+    userPrompt: string;
+    explicitCloudConsent: boolean;
+  }): Promise<NativeCloudTurnResult>;
+  cloudSendToolResponses?(payload: {
+    sessionId: string;
+    toolResponses: CloudFunctionResponseInput[];
+    forceFinishPrompt?: string;
+  }): Promise<NativeCloudTurnResult>;
+  cloudCloseSession?(payload: { sessionId: string }): Promise<void>;
+
+  // Scoped cache export file creation for native Android FileProvider sharing
+  writeTempShareFile?(payload: {
+    filename: string;
+    content: string;
+  }): Promise<{ uri: string; filename: string }>;
+
   addListener?(
     eventName: 'modelDownloadProgress',
     listenerFunc: (event: { percent: number; status: string }) => void

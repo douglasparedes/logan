@@ -1,3 +1,10 @@
+import type {
+  AIAnalysisResponse,
+  CloudInvestigationRequest,
+  CloudInvestigationResponse,
+  LocalAnalysisRequest,
+  ModelPreparationResult,
+} from '../domain/investigationTypes';
 import type { AnalysisRequest, AnalysisResult, RuntimeStatus } from '../domain/types';
 
 export type AIErrorCode =
@@ -10,6 +17,7 @@ export type AIErrorCode =
   | 'INVALID_RESPONSE'
   | 'NATIVE_PLUGIN_UNAVAILABLE'
   | 'CLOUD_CONSENT_REQUIRED'
+  | 'APP_CHECK_REJECTED'
   | 'ABORTED';
 
 export class LoganAIError extends Error {
@@ -26,6 +34,9 @@ export class LoganAIError extends Error {
 
 export interface LoganAI {
   getRuntimeStatus(): Promise<RuntimeStatus>;
+  prepareOnDeviceModel(onProgress?: (percent: number) => void): Promise<ModelPreparationResult>;
+  analyzeLocally(request: LocalAnalysisRequest): Promise<AIAnalysisResponse>;
+  investigateInCloud(request: CloudInvestigationRequest): Promise<CloudInvestigationResponse>;
   downloadModel(onProgress?: (percent: number) => void): Promise<RuntimeStatus>;
   warmUp(): Promise<{ warmedUp: boolean; latencyMs: number; message: string }>;
   analyze(request: AnalysisRequest): Promise<AnalysisResult>;

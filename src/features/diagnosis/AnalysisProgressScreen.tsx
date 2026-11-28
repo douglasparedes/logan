@@ -1,15 +1,24 @@
 import { useEffect, useState } from 'react';
-import { Cloud, Cpu, Loader2 } from 'lucide-react';
-import { InferenceMode, InferenceSource, type LocalAiEngine } from '../../core/domain/types';
+import { CheckCircle2, Cloud, Cpu, Loader2 } from 'lucide-react';
+import type { InvestigationTraceStep } from '../../core/domain/investigationTypes';
+import {
+  InferenceMode,
+  InferenceSource,
+  isCarbonDeepModel,
+  type LocalAiEngine,
+} from '../../core/domain/types';
 import type { AIErrorCode } from '../../core/interfaces/ai';
 import { ErrorState } from '../../components/feedback/ErrorState';
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { InferenceSourceBadge } from '../../components/ui/SeverityLabel';
 
 interface AnalysisProgressScreenProps {
   mode: InferenceMode;
+  activeCloudModel?: string;
   confirmedSource: InferenceSource | null;
   confirmedLocalEngine?: LocalAiEngine;
+  liveTraceSteps?: InvestigationTraceStep[];
   error: { code: AIErrorCode; message: string } | null;
   onCancel: () => void;
   onFallbackLocal: () => void;
@@ -18,8 +27,10 @@ interface AnalysisProgressScreenProps {
 
 export function AnalysisProgressScreen({
   mode,
+  activeCloudModel,
   confirmedSource,
   confirmedLocalEngine,
+  liveTraceSteps = [],
   error,
   onCancel,
   onFallbackLocal,
@@ -50,6 +61,8 @@ export function AnalysisProgressScreen({
   }
 
   const isLocal = mode === InferenceMode.LOCAL_ONLY;
+  const latestStep =
+    liveTraceSteps.length > 0 ? liveTraceSteps[liveTraceSteps.length - 1] : null;
 
   return (
     <div className="max-w-lg mx-auto py-8 space-y-6" aria-live="polite">
@@ -64,13 +77,22 @@ export function AnalysisProgressScreen({
               )}
             </div>
             <div className="space-y-1">
-              <h1 className="font-display text-lg sm:text-xl font-semibold">
-                {isLocal ? 'Analyzing on your device' : 'Analyzing sanitized logs'}
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-display text-lg sm:text-xl font-semibold">
+                  {isLocal ? 'Investigating on your device' : 'Investigating sanitized evidence'}
+                </h1>
+                {!isLocal && activeCloudModel && (
+                  <Badge tone={isCarbonDeepModel(activeCloudModel) ? 'accent' : 'neutral'} mono>
+                    {activeCloudModel}
+                  </Badge>
+                )}
+              </div>
               <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
                 {isLocal
-                  ? 'Running local diagnostic engine on sanitized log lines...'
-                  : 'Generating structured diagnostic report from sanitized log content...'}
+                  ? 'Running local evidence analysis and code-based citation verification...'
+                  : isCarbonDeepModel(activeCloudModel)
+                    ? 'Running Gemini 4 Carbon deep multi-hypothesis reasoning via controlled read-only tools...'
+                    : 'Inspecting log evidence step-by-step via controlled read-only tools...'}
               </p>
             </div>
           </div>
@@ -80,14 +102,31 @@ export function AnalysisProgressScreen({
           </span>
         </div>
 
-        {/* Honest indeterminate activity row — no fabricated percentage or fake stages */}
+        {liveTraceSteps.length > 0 && (
+          <ol className="border-t border-[var(--border-subtle)] pt-3 space-y-2 text-xs">
+            {liveTraceSteps.map((step) => (
+              <li key={step.id} className="flex items-start gap-2 text-[var(--text-secondary)]">
+                <CheckCircle2
+                  className="w-3.5 h-3.5 text-[#0e7c66] dark:text-[#259d84] shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <span className="leading-snug">{step.shortReason}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+
         <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Loader2
               className="w-4 h-4 text-[#0e7c66] dark:text-[#259d84] animate-spin shrink-0"
               aria-hidden="true"
             />
-            <span>Awaiting structured diagnosis response</span>
+            <span className="truncate">
+              {latestStep
+                ? 'Validating evidence & synthesizing findings...'
+                : 'Awaiting investigator step...'}
+            </span>
           </div>
 
           {confirmedSource && (
@@ -101,7 +140,7 @@ export function AnalysisProgressScreen({
 
       <div className="flex justify-center sm:justify-start">
         <Button variant="secondary" size="md" onClick={onCancel} className="w-full sm:w-auto">
-          Cancel analysis
+          Cancel investigation
         </Button>
       </div>
     </div>

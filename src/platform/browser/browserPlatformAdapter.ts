@@ -13,6 +13,7 @@ import {
   downloadChromeGeminiNanoModel,
   warmUpChromeGeminiNanoModel,
 } from '../../ai/firebase/firebaseAiLogicClient';
+import { structuredDiagnosisToInvestigation } from '../../ai/schemas/investigationSchema';
 import {
   getActiveRemoteAiConfig,
   getFirebaseEcosystemStatus,
@@ -35,9 +36,25 @@ function runDeterministicWebFallback(
     request.userQuestion
   );
   const elapsedMs = Math.max(1, Math.round(performance.now() - started));
+  const investigation = structuredDiagnosisToInvestigation({
+    diagnosis,
+    sanitizedLog: request.sanitizedLog,
+    sourceId: request.sourceId,
+    sourceName: request.sourceName,
+    inferenceSource: InferenceSource.LOCAL_RULES,
+    localEngine: 'DETERMINISTIC_RULES',
+    modeUsed: InferenceMode.LOCAL_ONLY,
+    modelName: 'logan-deterministic-rules-v1',
+    elapsedMs,
+    caveatNotice,
+    secretFindings: request.secretFindings,
+    customPatterns: request.customPatterns,
+  });
 
   return {
     diagnosis,
+    investigation,
+    sourceName: request.sourceName,
     inferenceSource: InferenceSource.LOCAL_RULES,
     localEngine: 'DETERMINISTIC_RULES',
     modeUsed: InferenceMode.LOCAL_ONLY,
@@ -50,6 +67,7 @@ function runDeterministicWebFallback(
 
 export class BrowserPlatformAdapter implements PlatformAdapter {
   public readonly isNativeAndroid = false;
+  private warmedUp = false;
 
   async getRuntimeStatus(): Promise<RuntimeStatus> {
     const chromeNano = await detectChromeGeminiNanoStatus();
@@ -62,24 +80,30 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
       ? chromeNano.availability
       : RuntimeAvailabilityStatus.DETERMINISTIC_ONLY;
 
-    const localEngine =
-      chromeNano.availability === RuntimeAvailabilityStatus.AVAILABLE
-        ? 'CHROME_GEMINI_NANO'
-        : 'DETERMINISTIC_RULES';
+    const modelReady = chromeNano.availability === RuntimeAvailabilityStatus.AVAILABLE;
+    const localEngine = modelReady ? 'CHROME_GEMINI_NANO' : 'DETERMINISTIC_RULES';
 
     let statusMessage = chromeNano.message;
     if (!chromeNano.supported && hybridAvailable) {
-      statusMessage = `Native Android Gemini Nano is unavailable in browser preview. Deterministic local rules and Firebase AI Logic (${remoteCfg.cloudModelName}) are ready.`;
+      statusMessage = `Native Android Gemini Nano is unavailable in browser preview. Deterministic local preprocessing and Firebase AI Logic (${remoteCfg.cloudModelName}) are ready.`;
     } else if (!chromeNano.supported && !hybridAvailable) {
       statusMessage =
-        'Browser preview active — native Android Gemini Nano is unavailable here. Deterministic local parsing, secret redaction, and rule-based diagnostics are ready.';
+        'Browser preview active — native Android Gemini Nano is unavailable here. Deterministic local parsing, secret redaction, and rule-based triage are ready.';
     }
 
     return {
       availability,
       platform: 'browser-preview',
+      provider: modelReady
+        ? 'chrome-prompt-api'
+        : firebaseConfigured
+          ? 'firebase-ai-logic'
+          : 'logan-deterministic',
       localEngine,
       geminiNanoSupported: chromeNano.supported,
+      modelReady,
+      warmedUp: modelReady ? this.warmedUp : false,
+      inferenceAvailable: modelReady || hybridAvailable,
       hybridAvailable,
       appCheckConfigured: ecosystem.appCheckReady,
       remoteModelName: firebaseConfigured ? remoteCfg.cloudModelName : null,
@@ -106,7 +130,9 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
   }
 
   async warmUp(): Promise<{ warmedUp: boolean; latencyMs: number; message: string }> {
-    return warmUpChromeGeminiNanoModel();
+    const res = await warmUpChromeGeminiNanoModel();
+    this.warmedUp = res.warmedUp;
+    return res;
   }
 
   async analyze(request: AnalysisRequest): Promise<AnalysisResult> {

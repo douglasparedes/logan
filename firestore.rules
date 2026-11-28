@@ -7,15 +7,18 @@ rules_version = '2';
 // Application Context:
 //   `logan` is a local-first log analysis and secret redaction assistant.
 //   Cloud Firestore is used strictly for optional cross-device sync of
-//   SANITIZED diagnosis reports and non-sensitive UI/runtime preferences.
+//   SANITIZED diagnosis/investigation reports and non-sensitive UI/runtime
+//   preferences.
 //
 // Critical Privacy Boundary (NEVER Permitted in Firestore):
 //   - `originalLog` (raw unredacted log text)
 //   - `redactions` (raw secret findings / placeholder-to-secret mappings)
 //   - `geminiApiKey` (user-supplied Gemini API key)
 //   - `saveOriginalLogsLocally` (device-local raw storage flag)
-//   All four are blocked by strict `hasOnly()` field allowlists, nested map
-//   key checks, and default-deny rules on all unenumerated paths/collections.
+//   - `firebaseWebConfigJson` / `appCheckDebugToken` (local runtime overrides)
+//   All sensitive fields are blocked by strict `hasOnly()` field allowlists,
+//   nested map key checks, bounded element validators, and default-deny rules
+//   on all unenumerated paths/collections.
 //
 // ---------------------------------------------------------------
 // 1. Collection: /users/{userId}/analyses/{analysisId}
@@ -26,7 +29,7 @@ rules_version = '2';
 //      - id: string (1..128 chars, == analysisId, immutable on update)
 //      - title: string (1..300 chars)
 //      - sanitizedLog: string (1..200000 chars)
-//      - diagnosis: map (<= 20 keys; forbidden secret keys rejected)
+//      - diagnosis: map (<= 20 keys; strict `hasOnly()` allowlist; secret keys rejected)
 //      - severity: string enum in ['critical', 'high', 'medium', 'low', 'info']
 //      - category: string (1..80 chars)
 //      - inferenceSource: string enum in ['ON_DEVICE', 'IN_CLOUD', 'LOCAL_RULES']
@@ -34,7 +37,11 @@ rules_version = '2';
 //      - redactionCount: int (>= 0, <= 1000000)
 //      - createdAt: string (10..64 chars, ISO timestamp, immutable on update)
 //      - updatedAt: string (10..64 chars, ISO timestamp)
-//    Optional / Nullable Fields (3):
+//    Optional / Nullable Fields (5) — Total 16 Allowed Fields:
+//      - sourceName: null or string (<= 160 chars)
+//      - investigation: null or map (<= 20 keys; sanitized InvestigationResult
+//        with strict `hasOnly()` key allowlist, bounded strings/lists/maps,
+//        and forbidden secret keys rejected)
 //      - modeUsed: null or string enum in ['LOCAL_ONLY', 'HYBRID_ALLOWED', 'CLOUD_ONLY']
 //      - modelName: null or string (<= 120 chars)
 //      - userQuestion: null or string (<= 2000 chars)
@@ -44,12 +51,14 @@ rules_version = '2';
 //    Document ID: literal `preferences` ONLY (other IDs in `settings` denied)
 //    Access: Authenticated owner only (`request.auth.uid == userId`)
 //    Operations: get, create, update, delete
-//    Allowed Optional Fields (6):
+//    Allowed Optional Fields (7):
 //      - theme: string enum in ['system', 'dark', 'light']
 //      - defaultInferenceMode: string enum in ['LOCAL_ONLY', 'HYBRID_ALLOWED', 'CLOUD_ONLY']
 //      - cloudFallbackPermitted: bool
+//      - preferredCloudModel: null or string (<= 120 chars)
 //      - retentionDays: int in [0, 7, 30, 90]
-//      - customPatterns: list (<= 50 items; validated CustomRedactionPattern maps)
+//      - customPatterns: list (<= 10 items; every element 0..9 validated as a
+//        strict CustomRedactionPattern map `{ id, label, pattern, enabled }`)
 //      - updatedAt: string (<= 64 chars)
 //
 // ---------------------------------------------------------------
@@ -141,6 +150,19 @@ service cloud.firestore {
           'geminiApiKey',
           'saveOriginalLogsLocally'
         ]) &&
+        diag.keys().hasOnly([
+          'title',
+          'summary',
+          'severity',
+          'category',
+          'probableCauses',
+          'evidence',
+          'recommendedSteps',
+          'missingContext',
+          'securityFindings',
+          'caveats',
+          'undeterminedRootCause'
+        ]) &&
         (!('title' in diag) || isBoundedString(diag.title, 0, 1000)) &&
         (!('summary' in diag) || isBoundedString(diag.summary, 0, 20000)) &&
         (!('severity' in diag) || (diag.severity is string && diag.severity in ['critical', 'high', 'medium', 'low', 'info'])) &&
@@ -154,13 +176,83 @@ service cloud.firestore {
         (!('undeterminedRootCause' in diag) || diag.undeterminedRootCause is bool);
     }
 
+    // Validate nested `investigation` map structure, size limits, and privacy invariants.
+    function isValidInvestigationMap(inv) {
+      return inv is map &&
+        inv.keys().size() <= 20 &&
+        !inv.keys().hasAny([
+          'originalLog',
+          'redactions',
+          'geminiApiKey',
+          'saveOriginalLogsLocally'
+        ]) &&
+        inv.keys().hasOnly([
+          'schemaVersion',
+          'id',
+          'createdAt',
+          'status',
+          'title',
+          'severity',
+          'summary',
+          'aiConfidence',
+          'observedFacts',
+          'rootCauseHypotheses',
+          'recommendedActions',
+          'evidence',
+          'missingContext',
+          'caveats',
+          'omittedMaterialNote',
+          'inference',
+          'verification',
+          'trace'
+        ]) &&
+        (!('schemaVersion' in inv) || (inv.schemaVersion is int && inv.schemaVersion >= 1 && inv.schemaVersion <= 100)) &&
+        (!('id' in inv) || isBoundedString(inv.id, 1, 128)) &&
+        (!('createdAt' in inv) || isBoundedString(inv.createdAt, 10, 64)) &&
+        (!('status' in inv) || (inv.status is string && inv.status in ['complete', 'partial', 'insufficient_evidence', 'failed'])) &&
+        (!('title' in inv) || isBoundedString(inv.title, 0, 1000)) &&
+        (!('severity' in inv) || (inv.severity is string && inv.severity in ['critical', 'high', 'medium', 'low', 'info', 'unknown'])) &&
+        (!('summary' in inv) || isBoundedString(inv.summary, 0, 20000)) &&
+        isOptionalNullableEnum(inv, 'aiConfidence', ['low', 'medium', 'high']) &&
+        (!('observedFacts' in inv) || (inv.observedFacts is list && inv.observedFacts.size() <= 50)) &&
+        (!('rootCauseHypotheses' in inv) || (inv.rootCauseHypotheses is list && inv.rootCauseHypotheses.size() <= 50)) &&
+        (!('recommendedActions' in inv) || (inv.recommendedActions is list && inv.recommendedActions.size() <= 50)) &&
+        (!('evidence' in inv) || (inv.evidence is list && inv.evidence.size() <= 100)) &&
+        (!('missingContext' in inv) || (inv.missingContext is list && inv.missingContext.size() <= 50)) &&
+        (!('caveats' in inv) || (inv.caveats is list && inv.caveats.size() <= 50)) &&
+        isOptionalNullableString(inv, 'omittedMaterialNote', 2000) &&
+        (!('inference' in inv) || (
+          inv.inference is map &&
+          inv.inference.keys().size() <= 12 &&
+          !inv.inference.keys().hasAny([
+            'originalLog',
+            'redactions',
+            'geminiApiKey',
+            'saveOriginalLogsLocally'
+          ])
+        )) &&
+        (!('verification' in inv) || (
+          inv.verification is map &&
+          inv.verification.keys().size() <= 10 &&
+          !inv.verification.keys().hasAny([
+            'originalLog',
+            'redactions',
+            'geminiApiKey',
+            'saveOriginalLogsLocally'
+          ])
+        )) &&
+        (!('trace' in inv) || (inv.trace is list && inv.trace.size() <= 30));
+    }
+
     // Full schema & privacy validator for `/users/{userId}/analyses/{analysisId}`.
     function isValidAnalysis(data, analysisId) {
       return hasOnlyAllowedFields([
           'id',
           'title',
+          'sourceName',
           'sanitizedLog',
           'diagnosis',
+          'investigation',
           'severity',
           'category',
           'inferenceSource',
@@ -188,8 +280,10 @@ service cloud.firestore {
         isBoundedString(data.id, 1, 128) &&
         data.id == analysisId &&
         isBoundedString(data.title, 1, 300) &&
+        isOptionalNullableString(data, 'sourceName', 160) &&
         isBoundedString(data.sanitizedLog, 1, 200000) &&
         isValidDiagnosisMap(data.diagnosis) &&
+        (!('investigation' in data) || data.investigation == null || isValidInvestigationMap(data.investigation)) &&
         data.severity is string &&
         data.severity in ['critical', 'high', 'medium', 'low', 'info'] &&
         isBoundedString(data.category, 1, 80) &&
@@ -218,21 +312,24 @@ service cloud.firestore {
 
     // Validate custom redaction pattern entry structure & prevent secret smuggling.
     function isValidCustomPatternEntry(entry) {
-      return (
-          entry is map &&
-          !entry.keys().hasAny([
-            'geminiApiKey',
-            'originalLog',
-            'redactions',
-            'saveOriginalLogsLocally'
-          ]) &&
-          entry.keys().hasOnly(['id', 'label', 'pattern', 'enabled']) &&
-          (!('id' in entry) || isBoundedString(entry.id, 1, 128)) &&
-          (!('label' in entry) || isBoundedString(entry.label, 1, 300)) &&
-          (!('pattern' in entry) || isBoundedString(entry.pattern, 1, 2000)) &&
-          (!('enabled' in entry) || entry.enabled is bool)
-        ) ||
-        (entry is string && entry.size() <= 2000);
+      return entry is map &&
+        !entry.keys().hasAny([
+          'geminiApiKey',
+          'originalLog',
+          'redactions',
+          'saveOriginalLogsLocally'
+        ]) &&
+        entry.keys().hasAll(['id', 'label', 'pattern', 'enabled']) &&
+        entry.keys().hasOnly(['id', 'label', 'pattern', 'enabled']) &&
+        isBoundedString(entry.id, 1, 128) &&
+        isBoundedString(entry.label, 1, 300) &&
+        isBoundedString(entry.pattern, 1, 2000) &&
+        entry.enabled is bool;
+    }
+
+    // Validate custom pattern entry at `idx` when present in `list`.
+    function isValidPatternAt(list, idx) {
+      return list.size() <= idx || isValidCustomPatternEntry(list[idx]);
     }
 
     // Full schema & privacy validator for `/users/{userId}/settings/preferences`.
@@ -241,6 +338,7 @@ service cloud.firestore {
           'theme',
           'defaultInferenceMode',
           'cloudFallbackPermitted',
+          'preferredCloudModel',
           'retentionDays',
           'customPatterns',
           'updatedAt'
@@ -248,11 +346,21 @@ service cloud.firestore {
         (!('theme' in data) || (data.theme is string && data.theme in ['system', 'dark', 'light'])) &&
         (!('defaultInferenceMode' in data) || (data.defaultInferenceMode is string && data.defaultInferenceMode in ['LOCAL_ONLY', 'HYBRID_ALLOWED', 'CLOUD_ONLY'])) &&
         (!('cloudFallbackPermitted' in data) || data.cloudFallbackPermitted is bool) &&
+        isOptionalNullableString(data, 'preferredCloudModel', 120) &&
         (!('retentionDays' in data) || (data.retentionDays is int && data.retentionDays in [0, 7, 30, 90])) &&
         (!('customPatterns' in data) || (
           data.customPatterns is list &&
-          data.customPatterns.size() <= 50 &&
-          (data.customPatterns.size() == 0 || isValidCustomPatternEntry(data.customPatterns[0]))
+          data.customPatterns.size() <= 10 &&
+          isValidPatternAt(data.customPatterns, 0) &&
+          isValidPatternAt(data.customPatterns, 1) &&
+          isValidPatternAt(data.customPatterns, 2) &&
+          isValidPatternAt(data.customPatterns, 3) &&
+          isValidPatternAt(data.customPatterns, 4) &&
+          isValidPatternAt(data.customPatterns, 5) &&
+          isValidPatternAt(data.customPatterns, 6) &&
+          isValidPatternAt(data.customPatterns, 7) &&
+          isValidPatternAt(data.customPatterns, 8) &&
+          isValidPatternAt(data.customPatterns, 9)
         )) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
@@ -262,7 +370,7 @@ service cloud.firestore {
     // ===============================================================
 
     match /users/{userId} {
-      // Sanitized diagnosis reports ONLY (never raw logs or redaction mappings)
+      // Sanitized diagnosis & investigation reports ONLY (never raw logs or redaction mappings)
       match /analyses/{analysisId} {
         allow read: if isOwner(userId);
         allow delete: if isOwner(userId);

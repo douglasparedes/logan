@@ -50,7 +50,7 @@ export function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 !m-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/55"
+      className="fixed inset-0 !m-0 z-[60] flex items-end sm:items-center justify-center pb-safe sm:p-4 bg-black/55"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
@@ -59,7 +59,7 @@ export function ConfirmDialog({
         if (e.target === e.currentTarget) onCancel();
       }}
     >
-      <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-lg bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] px-5 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-5 space-y-5">
+      <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-lg bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] px-5 pt-4 pb-5 sm:p-5 space-y-5">
         <div
           aria-hidden="true"
           className="w-9 h-1 rounded-sm bg-[var(--border-subtle)] mx-auto sm:hidden"

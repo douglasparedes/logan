@@ -6,7 +6,7 @@ export interface EvidenceToken {
 }
 
 const TOKEN_PATTERN =
-  /(\[REDACTED_[A-Z0-9_]+\]|\[CUSTOM_[A-Z0-9_]+\]|\b(?:FATAL|ERROR|OOMKilled|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ECONNRESET|OutOfMemoryError|Unhandled rejection|Traceback)\b|\b(?:WARN|WARNING|HTTP\s+(?:401|403|404|429|500|502|503|504)|504|503|502|401|403)\b)/g;
+  /(\[REDACTED[:_][A-Z0-9_]+\]|\[CUSTOM[:_][A-Z0-9_]+\]|\b(?:FATAL|ERROR|OOMKilled|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ECONNRESET|OutOfMemoryError|Unhandled rejection|Traceback)\b|\b(?:WARN|WARNING|HTTP\s+(?:401|403|404|429|500|502|503|504)|504|503|502|401|403)\b)/g;
 
 const ERROR_TOKEN_TEST =
   /^(?:FATAL|ERROR|OOMKilled|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ECONNRESET|OutOfMemoryError|Unhandled rejection|Traceback)$/;
@@ -26,7 +26,12 @@ export function tokenizeEvidenceLine(line: string): EvidenceToken[] {
     }
 
     let kind: EvidenceTokenKind = 'warn';
-    if (value.startsWith('[REDACTED_') || value.startsWith('[CUSTOM_')) {
+    if (
+      value.startsWith('[REDACTED_') ||
+      value.startsWith('[REDACTED:') ||
+      value.startsWith('[CUSTOM_') ||
+      value.startsWith('[CUSTOM:')
+    ) {
       kind = 'redacted';
     } else if (ERROR_TOKEN_TEST.test(value)) {
       kind = 'error';

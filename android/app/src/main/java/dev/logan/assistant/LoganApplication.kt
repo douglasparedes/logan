@@ -5,6 +5,9 @@ import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.remoteconfig.ConfigUpdate
+import com.google.firebase.remoteconfig.ConfigUpdateListener
+import com.google.firebase.remoteconfig.FirebaseRemoteConfigException
 import com.google.firebase.remoteconfig.remoteConfig
 import com.google.firebase.remoteconfig.remoteConfigSettings
 
@@ -57,6 +60,15 @@ class LoganApplication : Application() {
                 .addOnCompleteListener {
                     rc.fetchAndActivate()
                 }
+            rc.addOnConfigUpdateListener(object : ConfigUpdateListener {
+                override fun onUpdate(configUpdate: ConfigUpdate) {
+                    rc.activate()
+                }
+
+                override fun onError(error: FirebaseRemoteConfigException) {
+                    Log.d(TAG, "Remote Config real-time stream warning: ${error.code}")
+                }
+            })
         } catch (t: Throwable) {
             Log.w(TAG, "Remote Config initialization skipped: ${t.javaClass.simpleName}")
         }

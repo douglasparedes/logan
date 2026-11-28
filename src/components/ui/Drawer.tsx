@@ -42,7 +42,7 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
 
   return (
     <div
-      className="fixed inset-0 !m-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/55"
+      className="fixed inset-0 !m-0 z-[60] flex items-end sm:items-center justify-center pb-safe sm:p-4 bg-black/55"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -50,12 +50,12 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full sm:max-w-md rounded-t-xl sm:rounded-lg bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] px-4 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-5 space-y-3 max-h-[82dvh] overflow-y-auto">
+      <div className="w-full sm:max-w-md rounded-t-xl sm:rounded-lg bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] px-4 pt-3 pb-5 sm:p-5 flex flex-col max-h-[82dvh]">
         <div
           aria-hidden="true"
-          className="w-9 h-1 rounded-full bg-[var(--border-strong)] mx-auto sm:hidden"
+          className="w-9 h-1 rounded-full bg-[var(--border-strong)] mx-auto mb-2 sm:hidden shrink-0"
         />
-        <div className="flex items-center justify-between gap-2 pb-1 border-b border-[var(--border-subtle)]">
+        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--border-subtle)] shrink-0">
           <h2 id={titleId} className="text-sm sm:text-base font-semibold text-[var(--text-primary)]">
             {title}
           </h2>
@@ -69,7 +69,7 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
-        <div>{children}</div>
+        <div className="overflow-y-auto pt-3 min-h-0">{children}</div>
       </div>
     </div>
   );

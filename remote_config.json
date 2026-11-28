@@ -2,9 +2,9 @@
   "parameters": {
     "ai_cloud_model_name": {
       "defaultValue": {
-        "value": "gemini-3-flash-preview"
+        "value": "gemini-4-hydrogen"
       },
-      "description": "Currently supported Gemini 3+ model identifier used by Firebase AI Logic cloud/hybrid fallback.",
+      "description": "Currently supported Gemini 4+ model identifier used by Firebase AI Logic cloud investigation.",
       "valueType": "STRING"
     },
     "ai_temperature": {

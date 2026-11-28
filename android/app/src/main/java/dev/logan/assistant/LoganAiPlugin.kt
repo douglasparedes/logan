@@ -24,6 +24,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 @CapacitorPlugin(name = "LoganAi")
 class LoganAiPlugin : Plugin() {
@@ -76,6 +77,7 @@ class LoganAiPlugin : Plugin() {
     fun cancelAnalysis(call: PluginCall) {
         activeAnalysisJob?.cancel()
         activeAnalysisJob = null
+        aiEngine.clearAllCloudSessions()
         call.resolve()
     }
 
@@ -282,6 +284,120 @@ class LoganAiPlugin : Plugin() {
             }
         }
         activeAnalysisJob = job
+    }
+
+    @PluginMethod
+    fun cloudStartSession(call: PluginCall) {
+        val modelName = call.getString("modelName")?.trim().orEmpty()
+        val systemInstruction = call.getString("systemInstruction").orEmpty()
+        val userPrompt = call.getString("userPrompt")
+        val explicitCloudConsent = call.getBoolean("explicitCloudConsent") == true
+
+        if (userPrompt.isNullOrBlank()) {
+            call.reject("Missing userPrompt for cloud investigation.", "INVALID_RESPONSE")
+            return
+        }
+
+        activeAnalysisJob?.cancel()
+        val job = pluginScope.launch {
+            try {
+                val res = aiEngine.startCloudInvestigationSession(
+                    requestedModelName = modelName,
+                    systemInstruction = systemInstruction,
+                    userPrompt = userPrompt,
+                    explicitCloudConsent = explicitCloudConsent
+                )
+                call.resolve(res)
+            } catch (_: CancellationException) {
+                call.reject("Cloud investigation was cancelled by the user.", "ABORTED")
+            } catch (t: Throwable) {
+                rejectFromThrowable(call, t)
+            }
+        }
+        activeAnalysisJob = job
+    }
+
+    @PluginMethod
+    fun cloudSendToolResponses(call: PluginCall) {
+        val sessionId = call.getString("sessionId")
+        if (sessionId.isNullOrBlank()) {
+            call.reject("Missing sessionId.", "INVALID_RESPONSE")
+            return
+        }
+        val toolResponses = call.getArray("toolResponses") ?: JSArray()
+        val forceFinishPrompt = call.getString("forceFinishPrompt")
+
+        val job = pluginScope.launch {
+            try {
+                val res = aiEngine.sendCloudInvestigationToolResponses(
+                    sessionId = sessionId,
+                    toolResponsesArray = JSONArray(toolResponses.toString()),
+                    forceFinishPrompt = forceFinishPrompt
+                )
+                call.resolve(res)
+            } catch (_: CancellationException) {
+                call.reject("Cloud investigation was cancelled by the user.", "ABORTED")
+            } catch (t: Throwable) {
+                rejectFromThrowable(call, t)
+            }
+        }
+        activeAnalysisJob = job
+    }
+
+    @PluginMethod
+    fun cloudCloseSession(call: PluginCall) {
+        val sessionId = call.getString("sessionId")
+        if (!sessionId.isNullOrBlank()) {
+            aiEngine.closeCloudInvestigationSession(sessionId)
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun writeTempShareFile(call: PluginCall) {
+        val rawFilename = call.getString("filename")?.trim().orEmpty()
+        val content = call.getString("content")
+        if (content == null) {
+            call.reject("Missing export content.", "INVALID_RESPONSE")
+            return
+        }
+
+        pluginScope.launch {
+            try {
+                val shareDir = File(context.cacheDir, "shared_exports")
+                if (!shareDir.exists() && !shareDir.mkdirs()) {
+                    call.reject("Could not initialize temporary share cache directory.", "INVALID_RESPONSE")
+                    return@launch
+                }
+
+                // Safely prune stale temp export files older than 24 hours without touching recent files
+                // that a receiving Android app may still be reading via FileProvider URI grant.
+                val staleCutoffMs = System.currentTimeMillis() - (24L * 60L * 60L * 1000L)
+                shareDir.listFiles()?.forEach { existing ->
+                    if (existing.isFile && existing.lastModified() < staleCutoffMs) {
+                        existing.delete()
+                    }
+                }
+
+                val baseName = rawFilename
+                    .substringAfterLast('/')
+                    .substringAfterLast('\\')
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    .take(96)
+                    .ifBlank { "logan-evidence-export.txt" }
+
+                val targetFile = File(shareDir, baseName)
+                targetFile.writeText(content, Charsets.UTF_8)
+
+                val result = JSObject().apply {
+                    put("uri", Uri.fromFile(targetFile).toString())
+                    put("filename", baseName)
+                }
+                call.resolve(result)
+            } catch (t: Throwable) {
+                call.reject(t.localizedMessage ?: "Failed to write temporary share export file.", "INVALID_RESPONSE")
+            }
+        }
     }
 
     // Encrypted SQLCipher persistence methods

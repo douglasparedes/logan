@@ -15,6 +15,7 @@ import { LoganAIError } from '../../core/interfaces/ai';
 import { groundDiagnosisEvidence } from '../../processing/windowing/logWindowing';
 import { buildDiagnosisPrompt } from '../prompts/diagnosisPrompt';
 import { validateStructuredDiagnosis } from '../schemas/diagnosisSchema';
+import { structuredDiagnosisToInvestigation } from '../schemas/investigationSchema';
 
 export const DEFAULT_GEMINI_CLOUD_MODEL = DEFAULT_REMOTE_AI_CONFIG.cloudModelName;
 
@@ -324,8 +325,8 @@ export function mapGeminiError(err: unknown): LoganAIError {
     lower.includes('attestation')
   ) {
     return new LoganAIError(
-      'MODEL_UNAVAILABLE',
-      `Firebase App Check verification required: ${msg}`
+      'APP_CHECK_REJECTED',
+      `Firebase App Check verification rejected the cloud request: ${msg}`
     );
   }
   if (
@@ -358,7 +359,7 @@ export async function verifyGeminiApiKey(
       contents: 'Reply with the single word OK.',
       config: {
         temperature: 0,
-        maxOutputTokens: 8,
+        maxOutputTokens: 256,
       },
     });
     if (!response.text) {
@@ -441,15 +442,36 @@ Return ONLY strictly valid JSON matching this schema:
     const diagnosis = groundDiagnosisEvidence(normalized, cloudLog);
     diagnosis.securityFindings = request.securitySummary;
 
+    const elapsedMs = Math.max(1, Math.round(performance.now() - started));
+    const modeUsed =
+      request.mode === InferenceMode.LOCAL_ONLY ? InferenceMode.HYBRID_ALLOWED : request.mode;
+    const caveatNotice =
+      'Analyzed via Gemini API using sanitized log content only (all detected secrets redacted locally first).';
+
+    const investigation = structuredDiagnosisToInvestigation({
+      diagnosis,
+      sanitizedLog: cloudLog,
+      sourceId: request.sourceId,
+      sourceName: request.sourceName,
+      inferenceSource: InferenceSource.IN_CLOUD,
+      modeUsed,
+      modelName: modelToUse,
+      elapsedMs,
+      caveatNotice,
+      secretFindings: request.secretFindings,
+      customPatterns: request.customPatterns,
+    });
+
     return {
       diagnosis,
+      investigation,
+      sourceName: request.sourceName,
       inferenceSource: InferenceSource.IN_CLOUD,
-      modeUsed: request.mode === InferenceMode.LOCAL_ONLY ? InferenceMode.HYBRID_ALLOWED : request.mode,
-      elapsedMs: Math.max(1, Math.round(performance.now() - started)),
+      modeUsed,
+      elapsedMs,
       modelName: modelToUse,
       isSampleData: false,
-      caveatNotice:
-        'Analyzed via Gemini API using sanitized log content only (all detected secrets redacted locally first).',
+      caveatNotice,
     };
   } catch (err) {
     throw mapGeminiError(err);

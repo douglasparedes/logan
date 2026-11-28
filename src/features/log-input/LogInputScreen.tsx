@@ -8,6 +8,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { SAMPLE_LOG_FIXTURES } from '../../data/sampleLogs';
+import { sanitizeSourceName } from '../../processing';
 import { Button } from '../../components/ui/Button';
 import { Drawer } from '../../components/ui/Drawer';
 import { Input } from '../../components/ui/Input';
@@ -16,21 +17,26 @@ import { Textarea } from '../../components/ui/Textarea';
 interface LogInputScreenProps {
   rawLog: string;
   userQuestion: string;
+  sourceName?: string;
   onChangeRawLog: (value: string) => void;
   onChangeQuestion: (value: string) => void;
+  onChangeSourceName?: (value: string) => void;
   onScan: () => void;
 }
 
 export function LogInputScreen({
   rawLog,
   userQuestion,
+  sourceName,
   onChangeRawLog,
   onChangeQuestion,
+  onChangeSourceName,
   onScan,
 }: LogInputScreenProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [encodingWarning, setEncodingWarning] = useState<string | null>(null);
   const [clipboardHint, setClipboardHint] = useState<string | null>(null);
   const [importedFilename, setImportedFilename] = useState<string | null>(null);
   const [showSamples, setShowSamples] = useState(false);
@@ -38,16 +44,21 @@ export function LogInputScreen({
   const trimmedLength = rawLog.trim().length;
   const lineCount = rawLog ? rawLog.replace(/\r\n/g, '\n').split('\n').length : 0;
   const charCount = rawLog.length;
+  const displayFilename =
+    importedFilename ||
+    (sourceName && sourceName !== 'pasted-log.txt' ? sanitizeSourceName(sourceName) : null);
 
   const handlePasteFromClipboard = async () => {
     setClipboardHint(null);
     setFileError(null);
+    setEncodingWarning(null);
     try {
       if (navigator.clipboard?.readText) {
         const text = await navigator.clipboard.readText();
         if (text && text.trim().length > 0) {
           onChangeRawLog(text);
           setImportedFilename(null);
+          onChangeSourceName?.('clipboard-log.txt');
           return;
         }
         setClipboardHint('Clipboard is empty. Copy a log first or paste directly in the editor.');
@@ -62,18 +73,25 @@ export function LogInputScreen({
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     setFileError(null);
+    setEncodingWarning(null);
     setClipboardHint(null);
     const file = event.target.files?.[0];
     if (!file) return;
 
     const lowerName = file.name.toLowerCase();
+    const supportedExt =
+      lowerName.endsWith('.log') ||
+      lowerName.endsWith('.txt') ||
+      lowerName.endsWith('.json') ||
+      lowerName.endsWith('.jsonl') ||
+      lowerName.endsWith('.ndjson');
     if (
-      !lowerName.endsWith('.log') &&
-      !lowerName.endsWith('.txt') &&
+      !supportedExt &&
       file.type &&
-      !file.type.startsWith('text/')
+      !file.type.startsWith('text/') &&
+      file.type !== 'application/json'
     ) {
-      setFileError('Only .log and .txt text files are supported.');
+      setFileError('Only .log, .txt, .json, and .jsonl text files are supported.');
       event.target.value = '';
       return;
     }
@@ -86,8 +104,15 @@ export function LogInputScreen({
 
     try {
       const content = await file.text();
+      const cleanName = sanitizeSourceName(file.name);
       onChangeRawLog(content);
-      setImportedFilename(file.name);
+      setImportedFilename(cleanName);
+      onChangeSourceName?.(cleanName);
+      if (content.includes('\uFFFD')) {
+        setEncodingWarning(
+          'Some invalid UTF-8 byte sequences in the imported file were safely replaced so local parsing could continue.'
+        );
+      }
     } catch {
       setFileError('Could not read the selected file.');
     } finally {
@@ -96,9 +121,12 @@ export function LogInputScreen({
   };
 
   const handleSelectFixture = (fixture: (typeof SAMPLE_LOG_FIXTURES)[number]) => {
+    const cleanName = sanitizeSourceName(`${fixture.id}.log`);
     onChangeRawLog(fixture.content);
-    setImportedFilename(`${fixture.id}.log`);
+    setImportedFilename(cleanName);
+    onChangeSourceName?.(cleanName);
     setFileError(null);
+    setEncodingWarning(null);
     setClipboardHint(null);
     setShowSamples(false);
   };
@@ -125,7 +153,7 @@ export function LogInputScreen({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".log,.txt,text/plain"
+          accept=".log,.txt,.json,.jsonl,.ndjson,text/plain,application/json"
           onChange={handleFileChange}
           className="hidden"
           tabIndex={-1}
@@ -139,11 +167,11 @@ export function LogInputScreen({
               <span>{lineCount.toLocaleString()} lines</span>
               <span aria-hidden="true">·</span>
               <span>{charCount.toLocaleString()} chars</span>
-              {importedFilename && (
+              {displayFilename && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono text-[var(--text-secondary)] truncate max-w-[160px]">
-                    {importedFilename}
+                    {displayFilename}
                   </span>
                 </>
               )}
@@ -172,7 +200,9 @@ export function LogInputScreen({
                   onClick={() => {
                     onChangeRawLog('');
                     setImportedFilename(null);
+                    onChangeSourceName?.('pasted-log.txt');
                     setFileError(null);
+                    setEncodingWarning(null);
                     setClipboardHint(null);
                   }}
                   className="min-h-[36px] md:min-h-[30px] px-2.5 inline-flex items-center gap-1 rounded text-xs font-medium text-red-600 dark:text-red-400 hover:bg-[var(--bg-elevated)] cursor-pointer transition-colors"
@@ -196,6 +226,7 @@ export function LogInputScreen({
             onChange={(e) => {
               onChangeRawLog(e.target.value);
               if (fileError) setFileError(null);
+              if (encodingWarning) setEncodingWarning(null);
               if (clipboardHint) setClipboardHint(null);
             }}
             placeholder="Paste your application logs or stack trace here..."
@@ -211,6 +242,11 @@ export function LogInputScreen({
         {fileError && (
           <p role="alert" className="text-xs sm:text-sm text-red-600 dark:text-red-400">
             {fileError}
+          </p>
+        )}
+        {encodingWarning && (
+          <p role="status" className="text-xs sm:text-sm text-amber-700 dark:text-amber-300">
+            {encodingWarning}
           </p>
         )}
         {clipboardHint && (
@@ -252,7 +288,7 @@ export function LogInputScreen({
         </div>
 
         {/* Mobile sticky bottom CTA + Privacy Statement */}
-        <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] space-y-1.5">
+        <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 pt-2.5 pb-[calc(0.625rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] space-y-1.5">
           <Button size="lg" fullWidth disabled={trimmedLength === 0} onClick={onScan}>
             <span>Scan for sensitive data</span>
             <ArrowRight className="w-4 h-4" aria-hidden="true" />

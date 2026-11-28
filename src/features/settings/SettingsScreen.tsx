@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Cloud, Download, LogIn, LogOut, Plus, RefreshCw, ShieldCheck, Trash2, UserCheck, X } from 'lucide-react';
 import {
+  CLOUD_INVESTIGATOR_MODELS,
+  CLOUD_MODEL_HYDROGEN,
   DEFAULT_REMOTE_AI_CONFIG,
   InferenceMode,
   RuntimeAvailabilityStatus,
@@ -314,6 +316,87 @@ export function SettingsScreen({
             </div>
           </div>
 
+          {/* Configurable Cloud Investigator Model ID */}
+          <div className="py-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5 max-w-md">
+                <label
+                  htmlFor="preferred-cloud-model-input"
+                  className="text-[13px] font-medium text-[var(--text-primary)]"
+                >
+                  Default cloud investigator model
+                </label>
+                <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  Choose between <span className="font-mono">gemini-4-hydrogen</span> (fast 6-step default) and{' '}
+                  <span className="font-mono">gemini-4-carbon</span> (advanced 10-step deep reasoning). You can also switch per run on the investigation screen—never auto-escalates.
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 w-full sm:w-72">
+                <Input
+                  id="preferred-cloud-model-input"
+                  type="text"
+                  mono
+                  value={settings.preferredCloudModel ?? ''}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      preferredCloudModel: e.target.value,
+                    })
+                  }
+                  placeholder={activeCloudModel}
+                />
+                {Boolean(settings.preferredCloudModel?.trim()) &&
+                  settings.preferredCloudModel?.trim() !== CLOUD_MODEL_HYDROGEN && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        onUpdateSettings({
+                          ...settings,
+                          preferredCloudModel: CLOUD_MODEL_HYDROGEN,
+                        })
+                      }
+                    >
+                      Reset
+                    </Button>
+                  )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {CLOUD_INVESTIGATOR_MODELS.map((opt) => {
+                const selected =
+                  (settings.preferredCloudModel?.trim() || CLOUD_MODEL_HYDROGEN) === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        preferredCloudModel: opt.id,
+                      })
+                    }
+                    className={`min-h-[44px] text-left px-3 py-2.5 rounded-md border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                      selected
+                        ? 'border-[#0e7c66] dark:border-[#259d84] bg-[#0e7c66]/[0.06] dark:bg-[#259d84]/[0.09]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]/50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[var(--text-primary)]">
+                        {opt.title}
+                      </div>
+                      <div className="font-mono text-[11px] text-[var(--text-muted)]">{opt.id}</div>
+                    </div>
+                    <Badge tone={selected ? 'accent' : 'neutral'}>{opt.tierLabel}</Badge>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Remote Config dynamic parameters */}
           <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
@@ -322,8 +405,10 @@ export function SettingsScreen({
               </div>
               <div className="text-xs text-[var(--text-secondary)]">
                 Cloud model: <span className="font-mono">{activeCloudModel}</span> · temp{' '}
-                <span className="font-mono">{firebaseStatus.remoteConfig.temperature}</span> · source:{' '}
-                <span className="font-mono">{firebaseStatus.remoteConfig.source}</span>
+                <span className="font-mono">
+                  {Number(firebaseStatus.remoteConfig.temperature.toFixed(2))}
+                </span>{' '}
+                · source: <span className="font-mono">{firebaseStatus.remoteConfig.source}</span>
               </div>
             </div>
             <Button
@@ -384,17 +469,18 @@ export function SettingsScreen({
                     <span>Anonymous Auth</span>
                   </Button>
                 )}
-                {(!firebaseStatus.authUser || firebaseStatus.authUser.isAnonymous) && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={isAuthBusy}
-                    onClick={() => handleAuthAction(onSignInGoogle)}
-                  >
-                    <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Google Sign-In</span>
-                  </Button>
-                )}
+                {runtimeStatus?.platform !== 'android-capacitor' &&
+                  (!firebaseStatus.authUser || firebaseStatus.authUser.isAnonymous) && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={isAuthBusy}
+                      onClick={() => handleAuthAction(onSignInGoogle)}
+                    >
+                      <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Google Sign-In</span>
+                    </Button>
+                  )}
                 {firebaseStatus.authUser && (
                   <Button
                     variant="ghost"
@@ -436,7 +522,10 @@ export function SettingsScreen({
               }
               options={[
                 { value: InferenceMode.LOCAL_ONLY, label: 'Local only' },
-                { value: InferenceMode.HYBRID_ALLOWED, label: 'Hybrid' },
+                { value: InferenceMode.CLOUD_ONLY, label: 'Deep cloud' },
+                ...(settings.defaultInferenceMode === InferenceMode.HYBRID_ALLOWED
+                  ? [{ value: InferenceMode.HYBRID_ALLOWED, label: 'Hybrid' }]
+                  : []),
               ]}
             />
           </div>
@@ -444,10 +533,10 @@ export function SettingsScreen({
           <label className="py-3.5 min-h-[52px] flex items-start justify-between gap-4 cursor-pointer">
             <div className="space-y-0.5">
               <div className="text-[13px] font-medium text-[var(--text-primary)]">
-                Cloud fallback permission
+                Deep cloud investigation permission
               </div>
               <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Allows selecting Hybrid mode. Even when enabled, logan still requires explicit per-run confirmation and automatically re-masks any detected secrets.
+                Allows selecting Deep cloud mode (<span className="font-mono">ONLY_IN_CLOUD</span>). Even when enabled, logan requires local redaction review, outbound payload preview, and explicit per-run confirmation.
               </div>
             </div>
             <input

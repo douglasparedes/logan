@@ -11,6 +11,7 @@ import {
   type RuntimeStatus,
 } from '../../core/domain/types';
 import { LoganAIError, type AIErrorCode } from '../../core/interfaces/ai';
+import { structuredDiagnosisToInvestigation } from '../../ai/schemas/investigationSchema';
 import {
   buildNumberedLogWindow,
   groundDiagnosisEvidence,
@@ -35,6 +36,7 @@ const KNOWN_ERROR_CODES = new Set<AIErrorCode>([
   'INVALID_RESPONSE',
   'NATIVE_PLUGIN_UNAVAILABLE',
   'CLOUD_CONSENT_REQUIRED',
+  'APP_CHECK_REJECTED',
   'ABORTED',
 ]);
 
@@ -65,12 +67,30 @@ function runDeterministicFallback(
     request.securitySummary,
     request.userQuestion
   );
-  return {
+  const elapsedMs = Math.max(1, Math.round(performance.now() - started));
+  const investigation = structuredDiagnosisToInvestigation({
     diagnosis,
+    sanitizedLog: request.sanitizedLog,
+    sourceId: request.sourceId,
+    sourceName: request.sourceName,
     inferenceSource: InferenceSource.LOCAL_RULES,
     localEngine: 'DETERMINISTIC_RULES',
     modeUsed: InferenceMode.LOCAL_ONLY,
-    elapsedMs: Math.max(1, Math.round(performance.now() - started)),
+    modelName: 'logan-deterministic-rules-v1',
+    elapsedMs,
+    caveatNotice,
+    secretFindings: request.secretFindings,
+    customPatterns: request.customPatterns,
+  });
+
+  return {
+    diagnosis,
+    investigation,
+    sourceName: request.sourceName,
+    inferenceSource: InferenceSource.LOCAL_RULES,
+    localEngine: 'DETERMINISTIC_RULES',
+    modeUsed: InferenceMode.LOCAL_ONLY,
+    elapsedMs,
     modelName: 'logan-deterministic-rules-v1',
     isSampleData: false,
     caveatNotice,
@@ -93,7 +113,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     this.overridePlugin = options?.plugin;
   }
 
-  private getPlugin(): LoganAiNativePlugin | null {
+  public getNativePlugin(): LoganAiNativePlugin | null {
     if (this.overridePlugin !== undefined) {
       return this.overridePlugin;
     }
@@ -104,13 +124,17 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
   }
 
   async getRuntimeStatus(): Promise<RuntimeStatus> {
-    const plugin = this.getPlugin();
+    const plugin = this.getNativePlugin();
     if (!plugin) {
       return {
         availability: RuntimeAvailabilityStatus.DETERMINISTIC_ONLY,
         platform: 'android-capacitor',
+        provider: 'logan-deterministic',
         localEngine: 'DETERMINISTIC_RULES',
         geminiNanoSupported: false,
+        modelReady: false,
+        warmedUp: false,
+        inferenceAvailable: false,
         hybridAvailable: false,
         modelName: null,
         modelVersion: null,
@@ -122,14 +146,24 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     }
 
     try {
-      return await plugin.getRuntimeStatus();
+      const status = await plugin.getRuntimeStatus();
+      const modelReady =
+        status.modelReady ??
+        (status.availability === RuntimeAvailabilityStatus.AVAILABLE ||
+          status.availability === RuntimeAvailabilityStatus.FALLBACK_MODEL_READY ||
+          Boolean(status.localMediaPipeReady));
+      return {
+        ...status,
+        modelReady,
+        inferenceAvailable: status.inferenceAvailable ?? (modelReady || status.hybridAvailable),
+      };
     } catch (err) {
       throw mapNativeError(err, 'NATIVE_PLUGIN_UNAVAILABLE');
     }
   }
 
   async refreshRemoteConfig(): Promise<RemoteAiConfig> {
-    const plugin = this.getPlugin();
+    const plugin = this.getNativePlugin();
     if (!plugin?.refreshRemoteConfig) {
       return { ...DEFAULT_REMOTE_AI_CONFIG };
     }
@@ -141,7 +175,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
   }
 
   async downloadModel(onProgress?: (percent: number) => void): Promise<RuntimeStatus> {
-    const plugin = this.getPlugin();
+    const plugin = this.getNativePlugin();
     if (!plugin) {
       throw new LoganAIError(
         'NATIVE_PLUGIN_UNAVAILABLE',
@@ -168,7 +202,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
   }
 
   async warmUp(): Promise<{ warmedUp: boolean; latencyMs: number; message: string }> {
-    const plugin = this.getPlugin();
+    const plugin = this.getNativePlugin();
     if (!plugin) {
       throw new LoganAIError(
         'NATIVE_PLUGIN_UNAVAILABLE',
@@ -183,14 +217,14 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
   }
 
   async openAiCorePlayStore(): Promise<void> {
-    const plugin = this.getPlugin();
+    const plugin = this.getNativePlugin();
     if (plugin?.openAiCorePlayStore) {
       await plugin.openAiCorePlayStore();
     }
   }
 
   async openExternalUrl(url: string): Promise<void> {
-    const plugin = this.getPlugin();
+    const plugin = this.getNativePlugin();
     if (plugin?.openExternalUrl) {
       await plugin.openExternalUrl({ url });
       return;
@@ -201,7 +235,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
   }
 
   async setSystemBarsTheme(dark: boolean): Promise<void> {
-    const plugin = this.getPlugin();
+    const plugin = this.getNativePlugin();
     if (plugin?.setSystemBarsTheme) {
       try {
         await plugin.setSystemBarsTheme({ dark });
@@ -211,11 +245,22 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     }
   }
 
+  async writeTempShareFile(
+    filename: string,
+    content: string
+  ): Promise<{ uri: string; filename: string } | null> {
+    const plugin = this.getNativePlugin();
+    if (!plugin?.writeTempShareFile) {
+      return null;
+    }
+    return plugin.writeTempShareFile({ filename, content });
+  }
+
   async downloadLocalModel(
     onProgress?: (progress: LocalModelDownloadProgress) => void,
     hfToken?: string
   ): Promise<RuntimeStatus> {
-    const plugin = this.getPlugin();
+    const plugin = this.getNativePlugin();
     if (!plugin?.downloadLocalModel) {
       throw new LoganAIError(
         'NATIVE_PLUGIN_UNAVAILABLE',
@@ -245,7 +290,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
   }
 
   async importLocalModel(): Promise<RuntimeStatus> {
-    const plugin = this.getPlugin();
+    const plugin = this.getNativePlugin();
     if (!plugin?.importLocalModel) {
       throw new LoganAIError(
         'NATIVE_PLUGIN_UNAVAILABLE',
@@ -260,7 +305,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
   }
 
   async deleteLocalModel(): Promise<RuntimeStatus> {
-    const plugin = this.getPlugin();
+    const plugin = this.getNativePlugin();
     if (!plugin?.deleteLocalModel) {
       throw new LoganAIError(
         'NATIVE_PLUGIN_UNAVAILABLE',
@@ -286,7 +331,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
       );
     }
 
-    const plugin = this.getPlugin();
+    const plugin = this.getNativePlugin();
     if (!plugin) {
       if (request.mode === InferenceMode.LOCAL_ONLY) {
         return runDeterministicFallback(
@@ -369,10 +414,32 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
           : 'AICORE_GEMINI_NANO';
       }
 
+      const omittedNote = windowed.wasTruncated
+        ? `Prioritized ${windowed.includedLineCount} of ${windowed.totalLineCount} lines to fit model context budget.`
+        : undefined;
+
+      const investigation = structuredDiagnosisToInvestigation({
+        diagnosis: grounded,
+        sanitizedLog: effectiveLog,
+        sourceId: request.sourceId,
+        sourceName: request.sourceName,
+        inferenceSource: nativeResult.inferenceSource,
+        localEngine: resolvedLocalEngine,
+        modeUsed: nativeResult.modeUsed,
+        modelName: nativeResult.modelName,
+        elapsedMs: nativeResult.elapsedMs,
+        caveatNotice: nativeResult.caveatNotice,
+        omittedMaterialNote: omittedNote,
+        secretFindings: request.secretFindings,
+        customPatterns: request.customPatterns,
+      });
+
       return {
         ...nativeResult,
+        sourceName: request.sourceName,
         localEngine: resolvedLocalEngine,
         diagnosis: grounded,
+        investigation,
       };
     } catch (err) {
       const mapped = mapNativeError(err);

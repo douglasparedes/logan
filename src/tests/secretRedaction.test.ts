@@ -128,19 +128,41 @@ test('auto-remasks locally restored secrets in buildCloudSafeLog unless explicit
   assert.equal(summary[0].category, SecretCategory.PASSWORD);
 });
 
-test('addManualRedactionFindings masks undetected custom strings without breaking existing spans', () => {
-  const log = 'Tenant acme-corp-prod-99 failed auth with password=SyntheticPassValue for acme-corp-prod-99';
+test('addManualRedactionFindings masks undetected custom strings with referential placeholders without breaking existing spans', () => {
+  const log =
+    'Tenant acme-corp-prod-99 failed auth with password=SyntheticPassValue for acme-corp-prod-99 (peer beta-corp-42)';
   const initial = detectSensitiveData(log);
   assert.equal(initial.length, 1);
 
-  const withManual = addManualRedactionFindings(log, initial, 'acme-corp-prod-99');
-  assert.equal(withManual.length, 3);
+  const step1 = addManualRedactionFindings(log, initial, 'acme-corp-prod-99');
+  assert.equal(step1.length, 3);
+  const withManual = addManualRedactionFindings(log, step1, 'beta-corp-42');
+  assert.equal(withManual.length, 4);
 
   const redacted = applyRedactions(log, withManual);
   assert.equal(redacted.sanitizedLog.includes('acme-corp-prod-99'), false);
+  assert.equal(redacted.sanitizedLog.includes('beta-corp-42'), false);
   assert.equal(redacted.sanitizedLog.includes('SyntheticPassValue'), false);
-  assert.ok(redacted.sanitizedLog.includes('[REDACTED_MANUAL_001]'));
+  // Both occurrences of acme-corp-prod-99 share _001; distinct beta-corp-42 gets _002
+  const manual001Matches = redacted.sanitizedLog.match(/\[REDACTED_MANUAL_001\]/g) ?? [];
+  assert.equal(manual001Matches.length, 2);
   assert.ok(redacted.sanitizedLog.includes('[REDACTED_MANUAL_002]'));
+});
+
+test('detectSensitiveData assigns referential placeholders so identical IPs/tokens correlate across lines while distinct values stay distinct', () => {
+  const log = [
+    '2026-11-28T10:00:01Z DEBUG Connecting to 10.24.8.14:5432',
+    '2026-11-28T10:00:04Z ERROR ECONNREFUSED 10.24.8.14:5432',
+    '2026-11-28T10:00:05Z INFO  Failover target 10.24.9.55:5432',
+  ].join('\n');
+
+  const findings = detectSensitiveData(log);
+  const redacted = applyRedactions(log, findings);
+  const lines = redacted.sanitizedLog.split('\n');
+
+  assert.ok(lines[0].includes('[REDACTED_PRIVATE_IP_001]:5432'));
+  assert.ok(lines[1].includes('[REDACTED_PRIVATE_IP_001]:5432'));
+  assert.ok(lines[2].includes('[REDACTED_PRIVATE_IP_002]:5432'));
 });
 
 test('supports custom user regex patterns, survives invalid regex, and never hangs on zero-length matches', () => {

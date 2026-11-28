@@ -6,10 +6,12 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.SystemClock
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.ai.Chat
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.InferenceSource
@@ -18,8 +20,16 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.ondevice.DownloadStatus
 import com.google.firebase.ai.ondevice.FirebaseAIOnDevice
 import com.google.firebase.ai.ondevice.OnDeviceModelStatus
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.FunctionDeclaration
+import com.google.firebase.ai.type.FunctionResponsePart
+import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.Part
 import com.google.firebase.ai.type.PublicPreviewAPI
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.Tool
+import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.remoteConfig
@@ -31,8 +41,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import org.json.JSONArray
 import java.io.File
 import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 internal data class NativeRemoteAiConfig(
@@ -50,6 +66,14 @@ internal data class AiCorePackageInspection(
     val isStubApk: Boolean
 )
 
+internal data class ActiveCloudSession(
+    val sessionId: String,
+    val modelName: String,
+    val chat: Chat,
+    val synthesisModel: GenerativeModel,
+    val createdAtMs: Long = SystemClock.elapsedRealtime()
+)
+
 internal class NativeAiException(
     val code: String,
     override val message: String,
@@ -65,6 +89,11 @@ internal class LoganAiEngine(private val context: Context) {
     @Volatile
     private var activeLocalDownloadPercent: Int? = null
 
+    @Volatile
+    private var isModelWarmedUp: Boolean = false
+
+    private val activeCloudSessions = ConcurrentHashMap<String, ActiveCloudSession>()
+
     private val mediaPipeLocalLlm = MediaPipeLocalLlm(context.applicationContext)
 
     private val mlKitPromptModel: MlKitPromptModel? by lazy {
@@ -76,11 +105,30 @@ internal class LoganAiEngine(private val context: Context) {
     }
 
     fun close() {
+        activeCloudSessions.clear()
         try {
             mlKitPromptModel?.close()
         } catch (_: Throwable) {
         }
         mediaPipeLocalLlm.closeEngine()
+    }
+
+    fun clearAllCloudSessions() {
+        activeCloudSessions.clear()
+    }
+
+    fun closeCloudInvestigationSession(sessionId: String) {
+        activeCloudSessions.remove(sessionId)
+    }
+
+    private fun pruneStaleCloudSessions() {
+        val now = SystemClock.elapsedRealtime()
+        val ttlMs = 15L * 60L * 1000L
+        activeCloudSessions.entries.removeIf { now - it.value.createdAtMs > ttlMs }
+        while (activeCloudSessions.size > 8) {
+            val oldest = activeCloudSessions.entries.minByOrNull { it.value.createdAtMs }?.key ?: break
+            activeCloudSessions.remove(oldest)
+        }
     }
 
     private fun inspectAiCorePackage(): AiCorePackageInspection {
@@ -132,7 +180,6 @@ internal class LoganAiEngine(private val context: Context) {
             val modelVal = rc.getValue("ai_cloud_model_name")
             val modelName = modelVal.asString().trim().ifEmpty { DEFAULT_CLOUD_MODEL_NAME }
             val temp = rc.getDouble("ai_temperature").toFloat().coerceIn(0f, 1f)
-            // Cap on-device window at 3800 chars so prompt + JSON output fits Gemini Nano's 4K token limit
             val maxLocal = rc.getLong("ai_max_on_device_log_chars")
                 .toInt()
                 .takeIf { it > 0 }
@@ -174,9 +221,10 @@ internal class LoganAiEngine(private val context: Context) {
             }
         }
         val cfg = readRemoteAiConfig()
+        val roundedTemp = kotlin.math.round(cfg.temperature.toDouble() * 100.0) / 100.0
         JSObject().apply {
             put("cloudModelName", cfg.cloudModelName)
-            put("temperature", cfg.temperature.toDouble())
+            put("temperature", roundedTemp)
             put("maxOnDeviceLogChars", cfg.maxOnDeviceLogChars)
             put("maxCloudLogChars", cfg.maxCloudLogChars)
             put("hybridModeEnabled", cfg.hybridModeEnabled)
@@ -188,7 +236,8 @@ internal class LoganAiEngine(private val context: Context) {
 
     private fun buildCloudOrHybridModel(
         mode: InferenceMode,
-        remoteCfg: NativeRemoteAiConfig
+        remoteCfg: NativeRemoteAiConfig,
+        withOnDeviceSchema: Boolean = true
     ): GenerativeModel {
         val ai = Firebase.ai(
             backend = GenerativeBackend.googleAI(),
@@ -202,7 +251,8 @@ internal class LoganAiEngine(private val context: Context) {
                         temperature = remoteCfg.temperature
                         responseMimeType = "application/json"
                         responseSchema = DiagnosisContractMapper.cloudDiagnosisSchema
-                    }
+                    },
+                    onDeviceConfig = OnDeviceConfig(mode = InferenceMode.ONLY_IN_CLOUD)
                 )
             }
             InferenceMode.PREFER_ON_DEVICE -> {
@@ -216,6 +266,24 @@ internal class LoganAiEngine(private val context: Context) {
                     onDeviceConfig = OnDeviceConfig(mode = InferenceMode.PREFER_ON_DEVICE)
                 )
             }
+            InferenceMode.ONLY_ON_DEVICE -> {
+                if (withOnDeviceSchema) {
+                    ai.generativeModel(
+                        modelName = remoteCfg.cloudModelName,
+                        generationConfig = generationConfig {
+                            temperature = remoteCfg.temperature
+                            responseMimeType = "application/json"
+                            responseSchema = DiagnosisContractMapper.cloudDiagnosisSchema
+                        },
+                        onDeviceConfig = OnDeviceConfig(mode = InferenceMode.ONLY_ON_DEVICE)
+                    )
+                } else {
+                    ai.generativeModel(
+                        modelName = remoteCfg.cloudModelName,
+                        onDeviceConfig = OnDeviceConfig(mode = InferenceMode.ONLY_ON_DEVICE)
+                    )
+                }
+            }
             else -> {
                 ai.generativeModel(
                     modelName = remoteCfg.cloudModelName,
@@ -225,11 +293,324 @@ internal class LoganAiEngine(private val context: Context) {
         }
     }
 
+    private fun buildInvestigatorTools(): Tool {
+        val claimItemSchema = Schema.obj(
+            mapOf(
+                "title" to Schema.string("Short headline"),
+                "text" to Schema.string("Technical finding or hypothesis"),
+                "supportingEvidenceIds" to Schema.array(Schema.string("Evidence ID e.g. ev_001")),
+                "contradictingEvidenceIds" to Schema.array(Schema.string("Contradicting evidence ID")),
+                "confidence" to Schema.enumeration(listOf("low", "medium", "high")),
+                "priority" to Schema.enumeration(listOf("immediate", "high", "medium", "low")),
+                "verificationNote" to Schema.string("How to confirm or rule out")
+            ),
+            listOf("title", "contradictingEvidenceIds", "confidence", "priority", "verificationNote")
+        )
+
+        val declarations = listOf(
+            FunctionDeclaration(
+                "search_logs",
+                "Search across sanitized logs and return line pointers.",
+                mapOf(
+                    "sourceId" to Schema.string(),
+                    "query" to Schema.string(),
+                    "keywords" to Schema.array(Schema.string()),
+                    "errorCode" to Schema.string(),
+                    "exceptionName" to Schema.string(),
+                    "requestId" to Schema.string(),
+                    "correlationId" to Schema.string(),
+                    "service" to Schema.string(),
+                    "level" to Schema.enumeration(listOf("TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL")),
+                    "startTime" to Schema.string(),
+                    "endTime" to Schema.string(),
+                    "reason" to Schema.string()
+                ),
+                listOf(
+                    "sourceId", "query", "keywords", "errorCode", "exceptionName",
+                    "requestId", "correlationId", "service", "level", "startTime", "endTime", "reason"
+                )
+            ),
+            FunctionDeclaration(
+                "read_log_range",
+                "Read bounded 1-based sanitized log lines and mint a citable evidenceId.",
+                mapOf(
+                    "sourceId" to Schema.string(),
+                    "startLine" to Schema.integer(),
+                    "endLine" to Schema.integer(),
+                    "reason" to Schema.string()
+                ),
+                listOf("reason")
+            ),
+            FunctionDeclaration(
+                "inspect_stacktrace",
+                "Inspect a stack trace and return frames, chained causes, and evidenceId.",
+                mapOf(
+                    "sourceId" to Schema.string(),
+                    "stacktraceId" to Schema.string(),
+                    "lineNumber" to Schema.integer(),
+                    "reason" to Schema.string()
+                ),
+                listOf("sourceId", "stacktraceId", "lineNumber", "reason")
+            ),
+            FunctionDeclaration(
+                "correlate_events",
+                "Correlate log events by requestId, correlationId, processId, threadId, service, or time window.",
+                mapOf(
+                    "sourceId" to Schema.string(),
+                    "requestId" to Schema.string(),
+                    "correlationId" to Schema.string(),
+                    "processId" to Schema.string(),
+                    "threadId" to Schema.string(),
+                    "service" to Schema.string(),
+                    "aroundLine" to Schema.integer(),
+                    "windowSeconds" to Schema.integer(),
+                    "errorCode" to Schema.string(),
+                    "exceptionName" to Schema.string(),
+                    "reason" to Schema.string()
+                ),
+                listOf(
+                    "sourceId", "requestId", "correlationId", "processId", "threadId",
+                    "service", "aroundLine", "windowSeconds", "errorCode", "exceptionName", "reason"
+                )
+            ),
+            FunctionDeclaration(
+                "extract_event_facts",
+                "Extract timestamps, status codes, durations, error codes, and IDs from a line range.",
+                mapOf(
+                    "sourceId" to Schema.string(),
+                    "startLine" to Schema.integer(),
+                    "endLine" to Schema.integer(),
+                    "reason" to Schema.string()
+                ),
+                listOf("reason")
+            ),
+            FunctionDeclaration(
+                "finish_investigation",
+                "Conclude the investigation with structured observedFacts, hypotheses, and actions.",
+                mapOf(
+                    "status" to Schema.enumeration(listOf("complete", "partial", "insufficient_evidence")),
+                    "title" to Schema.string(),
+                    "severity" to Schema.enumeration(listOf("critical", "high", "medium", "low", "info", "unknown")),
+                    "summary" to Schema.string(),
+                    "aiConfidence" to Schema.enumeration(listOf("low", "medium", "high")),
+                    "observedFacts" to Schema.array(claimItemSchema),
+                    "rootCauseHypotheses" to Schema.array(claimItemSchema),
+                    "recommendedActions" to Schema.array(claimItemSchema),
+                    "missingContext" to Schema.array(Schema.string()),
+                    "caveats" to Schema.array(Schema.string()),
+                    "shortReason" to Schema.string()
+                ),
+                listOf("aiConfidence", "missingContext", "caveats", "shortReason")
+            )
+        )
+
+        return Tool.functionDeclarations(declarations)
+    }
+
+    private fun serializeCloudTurnResponse(
+        sessionId: String,
+        fallbackModelName: String,
+        response: GenerateContentResponse
+    ): JSObject {
+        val functionCallsArr = JSArray()
+        for (fc in response.functionCalls) {
+            val argsJsonString = JsonObject(fc.args).toString()
+            val callObj = JSObject().apply {
+                fc.id?.let { put("id", it) }
+                put("name", fc.name)
+                put("args", JSObject(argsJsonString))
+            }
+            functionCallsArr.put(callObj)
+        }
+
+        val safeText = try {
+            response.text ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
+
+        val actualSource = when (response.inferenceSource) {
+            InferenceSource.ON_DEVICE -> "ON_DEVICE"
+            else -> "IN_CLOUD"
+        }
+
+        val usageObj = response.usageMetadata?.let { u ->
+            JSObject().apply {
+                put("promptTokenCount", u.promptTokenCount)
+                u.candidatesTokenCount?.let { put("candidatesTokenCount", it) }
+                u.thoughtsTokenCount?.let { put("thoughtsTokenCount", it) }
+                put("totalTokenCount", u.totalTokenCount)
+            }
+        }
+
+        return JSObject().apply {
+            put("sessionId", sessionId)
+            put("text", safeText)
+            put("functionCalls", functionCallsArr)
+            put("inferenceSource", actualSource)
+            put("modelName", response.modelVersion ?: fallbackModelName)
+            if (usageObj != null) {
+                put("usageMetadata", usageObj)
+            }
+        }
+    }
+
+    suspend fun startCloudInvestigationSession(
+        requestedModelName: String,
+        systemInstruction: String,
+        userPrompt: String,
+        explicitCloudConsent: Boolean
+    ): JSObject = withContext(Dispatchers.IO) {
+        if (!explicitCloudConsent) {
+            throw NativeAiException(
+                "CLOUD_CONSENT_REQUIRED",
+                "Explicit user consent is required before sending sanitized evidence to the cloud investigator."
+            )
+        }
+        if (!isFirebaseConfigured()) {
+            throw NativeAiException(
+                "MODEL_UNAVAILABLE",
+                "Firebase project configuration (google-services.json) is required for Android Firebase AI Logic cloud investigation."
+            )
+        }
+        val remoteCfg = readRemoteAiConfig()
+        if (!remoteCfg.hybridModeEnabled) {
+            throw NativeAiException(
+                "MODEL_UNAVAILABLE",
+                "Cloud investigation is currently disabled via Firebase Remote Config."
+            )
+        }
+        if (!isNetworkConnected()) {
+            throw NativeAiException(
+                "OFFLINE_STATE",
+                "Internet connection is required for cloud investigation."
+            )
+        }
+
+        pruneStaleCloudSessions()
+        val targetModelName = requestedModelName.ifBlank { remoteCfg.cloudModelName }
+        val isCarbonModel = targetModelName.lowercase().contains("carbon")
+        val ai = Firebase.ai(
+            backend = GenerativeBackend.googleAI(),
+            useLimitedUseAppCheckTokens = true
+        )
+
+        val sysContent: Content? = systemInstruction.takeIf { it.isNotBlank() }?.let {
+            content("system") { text(it) }
+        }
+
+        val toolModel = if (isCarbonModel) {
+            // Preserve default reasoning temperature for Gemini 4 Carbon thinking turns
+            ai.generativeModel(
+                modelName = targetModelName,
+                tools = listOf(buildInvestigatorTools()),
+                systemInstruction = sysContent,
+                onDeviceConfig = OnDeviceConfig(mode = InferenceMode.ONLY_IN_CLOUD)
+            )
+        } else {
+            ai.generativeModel(
+                modelName = targetModelName,
+                generationConfig = generationConfig {
+                    temperature = remoteCfg.temperature
+                },
+                tools = listOf(buildInvestigatorTools()),
+                systemInstruction = sysContent,
+                onDeviceConfig = OnDeviceConfig(mode = InferenceMode.ONLY_IN_CLOUD)
+            )
+        }
+
+        val synthesisModel = ai.generativeModel(
+            modelName = targetModelName,
+            generationConfig = generationConfig {
+                temperature = remoteCfg.temperature
+                responseMimeType = "application/json"
+            },
+            systemInstruction = sysContent,
+            onDeviceConfig = OnDeviceConfig(mode = InferenceMode.ONLY_IN_CLOUD)
+        )
+
+        val sessionId = "cs_${UUID.randomUUID()}"
+        val chat = toolModel.startChat()
+        activeCloudSessions[sessionId] = ActiveCloudSession(
+            sessionId = sessionId,
+            modelName = targetModelName,
+            chat = chat,
+            synthesisModel = synthesisModel
+        )
+
+        try {
+            val response = chat.sendMessage(userPrompt)
+            serializeCloudTurnResponse(sessionId, targetModelName, response)
+        } catch (ce: CancellationException) {
+            activeCloudSessions.remove(sessionId)
+            throw ce
+        } catch (t: Throwable) {
+            activeCloudSessions.remove(sessionId)
+            throw mapSdkException(t, "CLOUD_ONLY")
+        }
+    }
+
+    suspend fun sendCloudInvestigationToolResponses(
+        sessionId: String,
+        toolResponsesArray: JSONArray,
+        forceFinishPrompt: String?
+    ): JSObject = withContext(Dispatchers.IO) {
+        val session = activeCloudSessions[sessionId]
+            ?: throw NativeAiException(
+                "INVALID_RESPONSE",
+                "Cloud investigation session expired or was closed."
+            )
+
+        if (!isNetworkConnected()) {
+            throw NativeAiException("OFFLINE_STATE", "Device lost internet connection during cloud investigation.")
+        }
+
+        try {
+            if (!forceFinishPrompt.isNullOrBlank()) {
+                val historyWithPrompt = session.chat.history + listOf(
+                    content("user") { text(forceFinishPrompt) }
+                )
+                val synthResponse = session.synthesisModel.generateContent(historyWithPrompt)
+                return@withContext serializeCloudTurnResponse(sessionId, session.modelName, synthResponse)
+            }
+
+            val parts = mutableListOf<Part>()
+            for (i in 0 until toolResponsesArray.length()) {
+                val item = toolResponsesArray.optJSONObject(i) ?: continue
+                val fnName = item.optString("name", "").trim()
+                if (fnName.isEmpty()) continue
+                val fnId = item.optString("id", "").takeIf { it.isNotEmpty() }
+                val respJson = item.optJSONObject("response")?.toString() ?: "{}"
+                val parsedJsonObj = Json.parseToJsonElement(respJson).jsonObject
+                parts.add(
+                    if (fnId != null) FunctionResponsePart(fnName, parsedJsonObj, fnId)
+                    else FunctionResponsePart(fnName, parsedJsonObj)
+                )
+            }
+
+            val fnMessage = Content("user", parts)
+            val response = session.chat.sendMessage(fnMessage)
+            serializeCloudTurnResponse(sessionId, session.modelName, response)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            throw mapSdkException(t, "CLOUD_ONLY")
+        }
+    }
+
     /**
-     * Queries AICore Gemini Nano status via ML Kit GenAI Prompt API first (zero Firebase
-     * dependency), falling back to FirebaseAIOnDevice.checkStatus() if needed.
+     * Queries AICore Gemini Nano status via Firebase AI Logic (`FirebaseAIOnDevice.checkStatus()`)
+     * first whenever Firebase is configured, falling back to ML Kit GenAI Prompt API when offline/unconfigured.
      */
     private suspend fun checkAiCoreNanoStatus(): Pair<OnDeviceModelStatus?, Throwable?> {
+        if (isFirebaseConfigured()) {
+            try {
+                return FirebaseAIOnDevice.checkStatus() to null
+            } catch (_: Throwable) {
+                // Fall through to direct ML Kit check
+            }
+        }
+
         try {
             val client = mlKitPromptModel
             if (client != null) {
@@ -292,8 +673,10 @@ internal class LoganAiEngine(private val context: Context) {
         val diagnostic = classifyAiCoreDiagnostic(onDeviceStatus, aiCorePkg, checkError)
 
         var availability = "UNSUPPORTED_DEVICE"
+        var provider = "logan-deterministic"
         var localEngine = "DETERMINISTIC_RULES"
         var nanoSupported = false
+        var modelReady = false
         var modelName: String? = null
         var modelVersion: String? = null
         var downloadPercent: Int? = activeDownloadPercent ?: activeLocalDownloadPercent
@@ -302,15 +685,26 @@ internal class LoganAiEngine(private val context: Context) {
         when {
             onDeviceStatus == OnDeviceModelStatus.AVAILABLE -> {
                 availability = "AVAILABLE"
+                provider = if (firebaseConfigured) "firebase-ai-logic" else "android-aicore-mlkit"
                 localEngine = "AICORE_GEMINI_NANO"
                 nanoSupported = true
+                modelReady = true
                 modelName = ON_DEVICE_MODEL_NAME
-                modelVersion = "Android AICore · ML Kit GenAI"
+                modelVersion = if (firebaseConfigured) {
+                    "Firebase AI Logic · Gemini Nano"
+                } else {
+                    "Android AICore · ML Kit GenAI"
+                }
                 downloadPercent = 100
-                statusMessage = "Gemini Nano on-device runtime is ready via Android AICore."
+                statusMessage = if (firebaseConfigured) {
+                    "Gemini Nano on-device runtime is ready via Firebase AI Logic."
+                } else {
+                    "Gemini Nano on-device runtime is ready via Android AICore."
+                }
             }
             onDeviceStatus == OnDeviceModelStatus.DOWNLOADING -> {
                 availability = "DOWNLOADING"
+                provider = if (firebaseConfigured) "firebase-ai-logic" else "android-aicore-mlkit"
                 localEngine = "DETERMINISTIC_RULES"
                 nanoSupported = true
                 modelName = ON_DEVICE_MODEL_NAME
@@ -318,15 +712,16 @@ internal class LoganAiEngine(private val context: Context) {
             }
             onDeviceStatus == OnDeviceModelStatus.DOWNLOADABLE -> {
                 availability = "DOWNLOAD_REQUIRED"
+                provider = if (firebaseConfigured) "firebase-ai-logic" else "android-aicore-mlkit"
                 localEngine = "DETERMINISTIC_RULES"
                 nanoSupported = true
                 modelName = ON_DEVICE_MODEL_NAME
                 statusMessage =
-                    "Gemini Nano is supported on this device and ready to download via AICore (tip: enable 'AICore Persistent' in Developer Options if download stalls)."
+                    "Gemini Nano is supported on this device and ready to download via Firebase AI Logic / AICore (tip: enable 'AICore Persistent' in Developer Options if download stalls)."
             }
             activeLocalDownloadPercent != null -> {
-                // Strictly distinct from Gemini Nano DOWNLOADING
                 availability = "FALLBACK_MODEL_DOWNLOADING"
+                provider = "mediapipe-genai"
                 localEngine = "DETERMINISTIC_RULES"
                 nanoSupported = false
                 modelName = MediaPipeLocalLlm.DEFAULT_MODEL_NAME
@@ -334,10 +729,11 @@ internal class LoganAiEngine(private val context: Context) {
                     "Downloading separate local Gemma 3 1B fallback (${activeLocalDownloadPercent ?: 0}%)..."
             }
             localMediaPipeReady -> {
-                // Strictly distinct from Gemini Nano AVAILABLE — never conflates Gemma 3 with Nano
                 availability = "FALLBACK_MODEL_READY"
+                provider = "mediapipe-genai"
                 localEngine = "MEDIAPIPE_GEMMA"
                 nanoSupported = false
+                modelReady = true
                 modelName = MediaPipeLocalLlm.DEFAULT_MODEL_NAME
                 modelVersion = "MediaPipe $localMediaPipeBackend (${localMediaPipeSizeMb} MB)"
                 downloadPercent = 100
@@ -352,7 +748,7 @@ internal class LoganAiEngine(private val context: Context) {
                     aiCorePkg.installed && aiCorePkg.isStubApk ->
                         "AICore stub detected — update Android AICore in Play Store and enable 'AICore Persistent' in Developer Options if this is a supported flagship, or use optional Gemma 3 1B (~530 MB) / deterministic local rules."
                     !aiCorePkg.installed ->
-                        "Android AICore is not supported on this device's chipset. Deterministic local rules are ready; optional Gemma 3 1B (~530 MB) or Hybrid AI available."
+                        "Android AICore is not supported on this device's chipset. Deterministic local rules are ready; optional Gemma 3 1B (~530 MB) or Cloud Investigator available."
                     else ->
                         "Gemini Nano is unavailable on this hardware (requires locked bootloader & supported NPU). Deterministic local rules are ready; optional Gemma 3 1B (~530 MB) available."
                 }
@@ -372,8 +768,12 @@ internal class LoganAiEngine(private val context: Context) {
         JSObject().apply {
             put("availability", availability)
             put("platform", "android-capacitor")
+            put("provider", provider)
             put("localEngine", localEngine)
             put("geminiNanoSupported", nanoSupported)
+            put("modelReady", modelReady)
+            put("warmedUp", modelReady && isModelWarmedUp)
+            put("inferenceAvailable", modelReady || hybridAvailable)
             put("aiCoreInstalled", aiCorePkg.installed)
             put("aiCoreDiagnostic", diagnostic)
             put("localMediaPipeReady", localMediaPipeReady)
@@ -408,7 +808,39 @@ internal class LoganAiEngine(private val context: Context) {
             activeDownloadPercent = 0
             try {
                 val client = mlKitPromptModel
-                if (client != null) {
+                if (isFirebaseConfigured()) {
+                    FirebaseAIOnDevice.download().collect { state ->
+                        when (state) {
+                            is DownloadStatus.DownloadStarted -> {
+                                totalBytes = state.bytesToDownload
+                                activeDownloadPercent = 0
+                                onProgress(0, "starting")
+                            }
+                            is DownloadStatus.DownloadInProgress -> {
+                                val pct = if (totalBytes > 0L) {
+                                    ((state.totalBytesDownloaded * 100L) / totalBytes)
+                                        .toInt()
+                                        .coerceIn(1, 99)
+                                } else {
+                                    ((activeDownloadPercent ?: 0) + 5).coerceAtMost(95)
+                                }
+                                activeDownloadPercent = pct
+                                onProgress(pct, "downloading")
+                            }
+                            is DownloadStatus.DownloadCompleted -> {
+                                activeDownloadPercent = 100
+                                onProgress(100, "completed")
+                            }
+                            is DownloadStatus.DownloadFailed -> {
+                                activeDownloadPercent = null
+                                throw NativeAiException(
+                                    "MODEL_UNAVAILABLE",
+                                    "Firebase AI Logic Gemini Nano download failed."
+                                )
+                            }
+                        }
+                    }
+                } else if (client != null) {
                     client.download().collect { state ->
                         when (state) {
                             is MlKitDownloadStatus.DownloadStarted -> {
@@ -442,37 +874,10 @@ internal class LoganAiEngine(private val context: Context) {
                         }
                     }
                 } else {
-                    FirebaseAIOnDevice.download().collect { state ->
-                        when (state) {
-                            is DownloadStatus.DownloadStarted -> {
-                                totalBytes = state.bytesToDownload
-                                activeDownloadPercent = 0
-                                onProgress(0, "starting")
-                            }
-                            is DownloadStatus.DownloadInProgress -> {
-                                val pct = if (totalBytes > 0L) {
-                                    ((state.totalBytesDownloaded * 100L) / totalBytes)
-                                        .toInt()
-                                        .coerceIn(1, 99)
-                                } else {
-                                    ((activeDownloadPercent ?: 0) + 5).coerceAtMost(95)
-                                }
-                                activeDownloadPercent = pct
-                                onProgress(pct, "downloading")
-                            }
-                            is DownloadStatus.DownloadCompleted -> {
-                                activeDownloadPercent = 100
-                                onProgress(100, "completed")
-                            }
-                            is DownloadStatus.DownloadFailed -> {
-                                activeDownloadPercent = null
-                                throw NativeAiException(
-                                    "MODEL_UNAVAILABLE",
-                                    "AICore Gemini Nano download failed."
-                                )
-                            }
-                        }
-                    }
+                    throw NativeAiException(
+                        "MODEL_UNAVAILABLE",
+                        "AICore download client is unavailable on this device."
+                    )
                 }
             } finally {
                 if (activeDownloadPercent != 100) {
@@ -505,6 +910,7 @@ internal class LoganAiEngine(private val context: Context) {
     }
 
     suspend fun deleteLocalMediaPipeModel(): JSObject = withContext(Dispatchers.IO) {
+        isModelWarmedUp = false
         mediaPipeLocalLlm.deleteModel()
         getRuntimeStatus()
     }
@@ -514,14 +920,15 @@ internal class LoganAiEngine(private val context: Context) {
         val (current, _) = checkAiCoreNanoStatus()
 
         if (current == OnDeviceModelStatus.AVAILABLE) {
+            val firebaseReady = isFirebaseConfigured()
             try {
                 val client = mlKitPromptModel
-                if (client != null) {
-                    client.warmup()
-                } else if (isFirebaseConfigured()) {
+                if (firebaseReady) {
                     val remoteCfg = readRemoteAiConfig()
-                    val model = buildCloudOrHybridModel(InferenceMode.ONLY_ON_DEVICE, remoteCfg)
-                    model.onDeviceExtension?.warmUp()
+                    val model = buildCloudOrHybridModel(InferenceMode.ONLY_ON_DEVICE, remoteCfg, withOnDeviceSchema = false)
+                    model.onDeviceExtension?.warmUp() ?: client?.warmup()
+                } else if (client != null) {
+                    client.warmup()
                 } else {
                     throw NativeAiException(
                         "MODEL_UNAVAILABLE",
@@ -535,16 +942,19 @@ internal class LoganAiEngine(private val context: Context) {
                     t
                 )
             }
+            isModelWarmedUp = true
             val latency = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
+            val label = if (firebaseReady) "Firebase AI Logic Gemini Nano" else "Gemini Nano (AICore)"
             return@withContext JSObject().apply {
                 put("warmedUp", true)
                 put("latencyMs", latency)
-                put("message", "Gemini Nano (AICore) warmed up on device in ${latency}ms.")
+                put("message", "$label warmed up on device in ${latency}ms.")
             }
         }
 
         if (mediaPipeLocalLlm.isModelDownloaded()) {
             val latency = mediaPipeLocalLlm.warmUp()
+            isModelWarmedUp = true
             val backend = mediaPipeLocalLlm.getActiveBackend()
             return@withContext JSObject().apply {
                 put("warmedUp", true)
@@ -580,7 +990,6 @@ internal class LoganAiEngine(private val context: Context) {
         val localMediaPipeReady = mediaPipeLocalLlm.isModelDownloaded()
 
         if (mode == "LOCAL_ONLY") {
-            // Tier 1: Direct AICore Gemini Nano via ML Kit GenAI Prompt API (zero Firebase config needed!)
             if (onDeviceStatus == OnDeviceModelStatus.AVAILABLE) {
                 val started = SystemClock.elapsedRealtime()
                 val nanoPrompt = DiagnosisContractMapper.buildPrompt(
@@ -592,14 +1001,36 @@ internal class LoganAiEngine(private val context: Context) {
                     maxLogChars = remoteCfg.maxOnDeviceLogChars
                 )
 
+                var ranViaFirebaseAiLogic = false
                 val rawResponseText = try {
                     val client = mlKitPromptModel
-                    if (client != null) {
+                    if (firebaseReady) {
+                        val fbText = try {
+                            val schemaModel = buildCloudOrHybridModel(
+                                InferenceMode.ONLY_ON_DEVICE,
+                                remoteCfg,
+                                withOnDeviceSchema = true
+                            )
+                            schemaModel.generateContent(nanoPrompt).text
+                        } catch (_: Throwable) {
+                            val plainModel = buildCloudOrHybridModel(
+                                InferenceMode.ONLY_ON_DEVICE,
+                                remoteCfg,
+                                withOnDeviceSchema = false
+                            )
+                            plainModel.generateContent(nanoPrompt).text
+                        }
+                        if (!fbText.isNullOrBlank()) {
+                            ranViaFirebaseAiLogic = true
+                            fbText
+                        } else if (client != null) {
+                            client.generateContent(nanoPrompt).candidates.firstOrNull()?.text
+                        } else {
+                            null
+                        }
+                    } else if (client != null) {
                         val resp = client.generateContent(nanoPrompt)
                         resp.candidates.firstOrNull()?.text
-                    } else if (firebaseReady) {
-                        val model = buildCloudOrHybridModel(InferenceMode.ONLY_ON_DEVICE, remoteCfg)
-                        model.generateContent(nanoPrompt).text
                     } else {
                         null
                     }
@@ -619,7 +1050,8 @@ internal class LoganAiEngine(private val context: Context) {
                 val diagnosis = try {
                     DiagnosisContractMapper.parseAndNormalizeDiagnosis(
                         rawText = rawResponseText,
-                        fallbackCategory = preprocessingSummary.primaryCategory
+                        fallbackCategory = preprocessingSummary.primaryCategory,
+                        sanitizedLog = sanitizedLog
                     )
                 } catch (t: Throwable) {
                     throw NativeAiException(
@@ -629,7 +1061,13 @@ internal class LoganAiEngine(private val context: Context) {
                     )
                 }
 
+                isModelWarmedUp = true
                 val elapsedMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
+                val caveat = if (ranViaFirebaseAiLogic) {
+                    "Analyzed 100% offline on this device using Gemini Nano via Firebase AI Logic."
+                } else {
+                    "Analyzed 100% offline on this device using Android AICore Gemini Nano."
+                }
                 return@withContext JSObject().apply {
                     put("diagnosis", diagnosis)
                     put("inferenceSource", "ON_DEVICE")
@@ -638,11 +1076,10 @@ internal class LoganAiEngine(private val context: Context) {
                     put("elapsedMs", elapsedMs)
                     put("modelName", ON_DEVICE_MODEL_NAME)
                     put("isSampleData", false)
-                    put("caveatNotice", "Analyzed 100% offline on this device using Android AICore Gemini Nano.")
+                    put("caveatNotice", caveat)
                 }
             }
 
-            // Tier 2: Separate non-Nano Gemma 3 1B IT (int4, GPU/CPU) MediaPipe fallback
             if (localMediaPipeReady) {
                 val started = SystemClock.elapsedRealtime()
                 val prompt = DiagnosisContractMapper.buildCompactLocalPrompt(
@@ -654,7 +1091,8 @@ internal class LoganAiEngine(private val context: Context) {
                 val diagnosis = try {
                     DiagnosisContractMapper.parseAndNormalizeDiagnosis(
                         rawText = rawResponse,
-                        fallbackCategory = preprocessingSummary.primaryCategory
+                        fallbackCategory = preprocessingSummary.primaryCategory,
+                        sanitizedLog = sanitizedLog
                     )
                 } catch (t: Throwable) {
                     throw NativeAiException(
@@ -663,6 +1101,7 @@ internal class LoganAiEngine(private val context: Context) {
                         t
                     )
                 }
+                isModelWarmedUp = true
                 val elapsedMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
                 val backend = mediaPipeLocalLlm.getActiveBackend()
                 return@withContext JSObject().apply {
@@ -692,7 +1131,6 @@ internal class LoganAiEngine(private val context: Context) {
             )
         }
 
-        // HYBRID_ALLOWED or CLOUD_ONLY via Firebase AI Logic + App Check
         if (!firebaseReady) {
             throw NativeAiException(
                 "MODEL_UNAVAILABLE",
@@ -750,7 +1188,8 @@ internal class LoganAiEngine(private val context: Context) {
         val diagnosis = try {
             DiagnosisContractMapper.parseAndNormalizeDiagnosis(
                 rawText = responseText,
-                fallbackCategory = preprocessingSummary.primaryCategory
+                fallbackCategory = preprocessingSummary.primaryCategory,
+                sanitizedLog = sanitizedLog
             )
         } catch (t: Throwable) {
             throw NativeAiException(
@@ -792,6 +1231,7 @@ internal class LoganAiEngine(private val context: Context) {
         val msg = t.localizedMessage ?: "Inference error (${t.javaClass.simpleName})."
         val lower = msg.lowercase()
         val code = when {
+            "app check" in lower || "appcheck" in lower || "attestation" in lower -> "APP_CHECK_REJECTED"
             "quota" in lower || "429" in lower || "rate limit" in lower -> "QUOTA_EXCEEDED"
             "timeout" in lower || "deadline" in lower -> "REQUEST_TIMEOUT"
             "offline" in lower || "network" in lower || "unable to resolve host" in lower -> "OFFLINE_STATE"
@@ -805,7 +1245,7 @@ internal class LoganAiEngine(private val context: Context) {
 
     companion object {
         private const val ON_DEVICE_MODEL_NAME = "gemini-nano"
-        private const val DEFAULT_CLOUD_MODEL_NAME = "gemini-3-flash-preview"
+        private const val DEFAULT_CLOUD_MODEL_NAME = "gemini-4-hydrogen"
         private const val DEFAULT_MAX_ON_DEVICE_LOG_CHARS = 3500
     }
 }

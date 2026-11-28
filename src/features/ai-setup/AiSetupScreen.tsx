@@ -2,6 +2,8 @@ import { useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Cpu,
   Download,
@@ -18,6 +20,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  CLOUD_INVESTIGATOR_MODELS,
+  CLOUD_MODEL_HYDROGEN,
   DEFAULT_REMOTE_AI_CONFIG,
   InferenceMode,
   RuntimeAvailabilityStatus,
@@ -132,6 +136,7 @@ export function AiSetupScreen({
   const [isVerifyingKey, setIsVerifyingKey] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
   const [keySuccess, setKeySuccess] = useState<string | null>(null);
+  const [judgeGuideOpen, setJudgeGuideOpen] = useState(false);
 
   const aiReady = isAiConfigured(settings, runtimeStatus);
   const isAndroid = runtimeStatus?.platform === 'android-capacitor';
@@ -149,7 +154,11 @@ export function AiSetupScreen({
     runtimeStatus?.availability === RuntimeAvailabilityStatus.FALLBACK_MODEL_DOWNLOADING;
   const hasSavedKey = Boolean(settings.geminiApiKey && settings.geminiApiKey.trim().length > 0);
   const firebaseHybridReady = Boolean(runtimeStatus?.hybridAvailable);
+  const option2AppCheckReady = isAndroid
+    ? Boolean(runtimeStatus?.appCheckConfigured)
+    : firebaseStatus.appCheckReady;
   const activeCloudModel =
+    settings.preferredCloudModel?.trim() ||
     runtimeStatus?.remoteModelName ||
     firebaseStatus.remoteConfig.cloudModelName ||
     DEFAULT_REMOTE_AI_CONFIG.cloudModelName;
@@ -318,6 +327,123 @@ export function AiSetupScreen({
           Connect On-Device Gemini Nano, the separate offline Gemma 3 1B model, Firebase AI Logic, or a Gemini API key to run AI log diagnostics.
         </p>
       </div>
+
+      {/* Collapsible Evaluator / Judge Quickstart Banner */}
+      <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setJudgeGuideOpen((prev) => !prev)}
+          aria-expanded={judgeGuideOpen}
+          className="w-full min-h-[44px] px-4 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/50 cursor-pointer transition-colors"
+        >
+          <span className="flex items-center gap-2">
+            <Sparkles
+              className="w-3.5 h-3.5 text-[#0e7c66] dark:text-[#259d84] shrink-0"
+              aria-hidden="true"
+            />
+            <span>Quick evaluator setup guide (30-second API key or full Firebase AI Logic)</span>
+          </span>
+          {judgeGuideOpen ? (
+            <ChevronUp className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
+          )}
+        </button>
+
+        {judgeGuideOpen && (
+          <div className="border-t border-[var(--border-subtle)] px-4 py-3.5 space-y-2.5 text-xs text-[var(--text-secondary)] leading-relaxed">
+            <p>
+              <strong className="text-[var(--text-primary)]">1. Fastest Cloud Setup (30s):</strong>{' '}
+              Paste a free Google AI Studio key in <strong>Option 3</strong> below (or set{' '}
+              <span className="font-mono">VITE_GEMINI_API_KEY</span> in{' '}
+              <span className="font-mono">.env.local</span>). Immediately enables multi-step cloud
+              investigations with both <span className="font-mono">gemini-4-hydrogen</span> and{' '}
+              <span className="font-mono">gemini-4-carbon</span> on Web and Android—no Firebase
+              project needed.
+            </p>
+            <p>
+              <strong className="text-[var(--text-primary)]">
+                2. Full Firebase AI Logic + App Check (~3 min):
+              </strong>{' '}
+              Run <span className="font-mono">npx -y firebase-tools@latest init ailogic</span> in
+              your Firebase project, paste the Web config snippet in <strong>Option 2</strong> (or
+              place <span className="font-mono">google-services.json</span> in{' '}
+              <span className="font-mono">android/app/</span>), and register your local App Check
+              debug token in <em>Firebase Console → App Check → Apps → Manage debug tokens</em>.
+            </p>
+            <p>
+              <strong className="text-[var(--text-primary)]">3. Zero-Setup Offline Triage:</strong>{' '}
+              Local log parsing, secret redaction, synthetic sample logs, and deterministic triage
+              work 100% offline with zero keys configured.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Cloud Investigator Model Preset Selector (Hydrogen vs Carbon) */}
+      <section
+        aria-labelledby="setup-cloud-tier-heading"
+        className="surface-card p-4 sm:p-5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h2
+              id="setup-cloud-tier-heading"
+              className="text-sm font-semibold text-[var(--text-primary)]"
+            >
+              Cloud Investigator Model (Option 2 &amp; Option 3)
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              Select your default cloud reasoning tier—you can also switch between Hydrogen and
+              Carbon before each investigation.
+            </p>
+          </div>
+          <Badge tone="neutral" mono>
+            {activeCloudModel}
+          </Badge>
+        </div>
+
+        <div
+          role="radiogroup"
+          aria-label="Default cloud investigator model"
+          className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+        >
+          {CLOUD_INVESTIGATOR_MODELS.map((opt) => {
+            const selected =
+              (settings.preferredCloudModel?.trim() || CLOUD_MODEL_HYDROGEN) === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() =>
+                  onUpdateSettings({
+                    ...settings,
+                    preferredCloudModel: opt.id,
+                  })
+                }
+                className={`min-h-[48px] text-left p-3 rounded-md border transition-colors cursor-pointer space-y-1 ${
+                  selected
+                    ? 'border-[#0e7c66] dark:border-[#259d84] bg-[#0e7c66]/[0.06] dark:bg-[#259d84]/[0.09]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)]/50'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    {opt.title}
+                  </span>
+                  <Badge tone={selected ? 'accent' : 'neutral'}>{opt.tierLabel}</Badge>
+                </div>
+                <div className="font-mono text-[11px] text-[var(--text-muted)]">{opt.id}</div>
+                <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                  {opt.description}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Section 1: Real Gemini Nano (Android AICore / Chrome) */}
       <section
@@ -639,12 +765,12 @@ export function AiSetupScreen({
                 Option 2 · Firebase AI Logic Hybrid &amp; App Check
               </h2>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Uses <span className="font-mono">PREFER_ON_DEVICE</span> with limited-use App Check replay protection, Remote Config (<span className="font-mono">{activeCloudModel}</span>), and optional sanitized Firestore sync.
+                Uses Firebase AI Logic (<span className="font-mono">ONLY_ON_DEVICE</span> for Gemini Nano &amp; <span className="font-mono">ONLY_IN_CLOUD</span> for <span className="font-mono">{activeCloudModel}</span>) with limited-use App Check replay protection, Remote Config, and optional sanitized Firestore sync.
               </p>
             </div>
           </div>
-          <Badge tone={firebaseStatus.appCheckReady ? 'accent' : 'neutral'}>
-            {firebaseStatus.appCheckReady
+          <Badge tone={option2AppCheckReady ? 'accent' : firebaseHybridReady ? 'warning' : 'neutral'}>
+            {option2AppCheckReady
               ? 'App Check Ready'
               : firebaseHybridReady
                 ? 'Configured (App Check needed)'
@@ -653,11 +779,34 @@ export function AiSetupScreen({
         </div>
 
         {isAndroid ? (
-          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-            {firebaseHybridReady
-              ? `Android google-services.json detected. Play Integrity / Debug App Check and Remote Config (${activeCloudModel}) are active.`
-              : 'Place google-services.json in android/app/ (and optional APP_CHECK_DEBUG_TOKEN in android/local.properties) to enable Android Firebase AI Logic Hybrid.'}
-          </p>
+          <div className="space-y-2.5">
+            {firebaseHybridReady && (
+              <div className="rounded bg-[var(--bg-elevated)]/60 px-3 py-2 text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>
+                  Runtime: <strong className="text-[var(--text-primary)]">Android Native</strong>
+                </span>
+                <span>·</span>
+                <span>
+                  App Check:{' '}
+                  <strong className="text-[var(--text-primary)]">
+                    {option2AppCheckReady ? 'Play Integrity / Debug Active' : 'Unconfigured'}
+                  </strong>
+                </span>
+                <span>·</span>
+                <span>
+                  Model:{' '}
+                  <strong className="font-mono text-[var(--text-primary)]">
+                    {activeCloudModel}
+                  </strong>
+                </span>
+              </div>
+            )}
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              {firebaseHybridReady
+                ? `Android google-services.json detected. Firebase AI Logic (${activeCloudModel}) and App Check are active.`
+                : 'Place google-services.json in android/app/ (and optional APP_CHECK_DEBUG_TOKEN in android/local.properties) to enable Android Firebase AI Logic Hybrid.'}
+            </p>
+          </div>
         ) : (
           <div className="space-y-3">
             {firebaseStatus.configured && (

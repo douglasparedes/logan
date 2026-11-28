@@ -54,15 +54,14 @@ export function DashboardScreen({
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-          {aiReady ? (
-            <Button size="lg" onClick={onStartNewAnalysis} className="sm:w-auto">
-              <span>Analyze logs</span>
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </Button>
-          ) : (
-            <Button size="lg" onClick={onOpenAiSetup} className="sm:w-auto">
+          <Button size="lg" onClick={onStartNewAnalysis} className="sm:w-auto">
+            <span>Investigate logs</span>
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
+          </Button>
+          {!aiReady && (
+            <Button size="lg" variant="secondary" onClick={onOpenAiSetup} className="sm:w-auto">
               <Sparkles className="w-4 h-4" aria-hidden="true" />
-              <span>Set up AI to analyze</span>
+              <span>Set up AI runtime</span>
             </Button>
           )}
           <Button size="lg" variant="secondary" onClick={onOpenHistory} className="sm:w-auto">

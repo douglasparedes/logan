@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
+import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URL
@@ -23,12 +24,14 @@ internal class MediaPipeLocalLlm(private val context: Context) {
     private val modelFile = File(modelsDir, MODEL_FILENAME)
     private val shaFile = File(modelsDir, "$MODEL_FILENAME.sha256")
     private val tempFile = File(modelsDir, "$MODEL_FILENAME.part")
+    private val gpuGuardLockFile = File(modelsDir, "gpu_init_guard.lock")
+    private val gpuDisabledFlagFile = File(modelsDir, "gpu_disabled.flag")
 
     @Volatile
     private var cachedInference: LlmInference? = null
 
     @Volatile
-    private var activeBackend: String = "GPU"
+    private var activeBackend: String = "CPU"
 
     fun isModelDownloaded(): Boolean {
         return modelFile.exists() && modelFile.length() >= MIN_VALID_MODEL_BYTES
@@ -39,7 +42,10 @@ internal class MediaPipeLocalLlm(private val context: Context) {
         return (modelFile.length() / (1024L * 1024L)).toInt()
     }
 
-    fun getActiveBackend(): String = activeBackend
+    fun getActiveBackend(): String {
+        if (cachedInference != null) return activeBackend
+        return if (!gpuDisabledFlagFile.exists() && isOpenClLoadable()) "GPU" else "CPU"
+    }
 
     @Synchronized
     fun closeEngine() {
@@ -56,6 +62,8 @@ internal class MediaPipeLocalLlm(private val context: Context) {
         closeEngine()
         if (tempFile.exists()) tempFile.delete()
         if (shaFile.exists()) shaFile.delete()
+        if (gpuGuardLockFile.exists()) gpuGuardLockFile.delete()
+        if (gpuDisabledFlagFile.exists()) gpuDisabledFlagFile.delete()
         if (modelFile.exists()) modelFile.delete()
     }
 
@@ -287,6 +295,34 @@ internal class MediaPipeLocalLlm(private val context: Context) {
         shaFile.writeText(shaHex)
     }
 
+    private fun isOpenClLoadable(): Boolean {
+        return try {
+            System.loadLibrary("OpenCL")
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun createEngineWithBackend(backend: LlmInference.Backend, maxTokens: Int): LlmInference {
+        val options = LlmInference.LlmInferenceOptions.builder()
+            .setModelPath(modelFile.absolutePath)
+            .setMaxTokens(maxTokens)
+            .setMaxTopK(40)
+            .setPreferredBackend(backend)
+            .build()
+        return LlmInference.createFromOptions(context, options)
+    }
+
+    private fun createCpuEngine(): LlmInference {
+        activeBackend = "CPU"
+        return try {
+            createEngineWithBackend(LlmInference.Backend.CPU, 2048)
+        } catch (_: Throwable) {
+            createEngineWithBackend(LlmInference.Backend.CPU, 1280)
+        }
+    }
+
     @Synchronized
     private fun getOrCreateEngine(): LlmInference {
         cachedInference?.let { return it }
@@ -297,23 +333,33 @@ internal class MediaPipeLocalLlm(private val context: Context) {
             )
         }
 
-        // Prefer hardware GPU acceleration first (~3-5x faster), falling back cleanly to CPU
-        val engine = try {
-            val gpuOptions = LlmInference.LlmInferenceOptions.builder()
-                .setModelPath(modelFile.absolutePath)
-                .setMaxTokens(1536)
-                .setPreferredBackend(LlmInference.Backend.GPU)
-                .build()
-            activeBackend = "GPU"
-            LlmInference.createFromOptions(context, gpuOptions)
-        } catch (_: Throwable) {
-            val cpuOptions = LlmInference.LlmInferenceOptions.builder()
-                .setModelPath(modelFile.absolutePath)
-                .setMaxTokens(1536)
-                .setPreferredBackend(LlmInference.Backend.CPU)
-                .build()
-            activeBackend = "CPU"
-            LlmInference.createFromOptions(context, cpuOptions)
+        // If a previous native GPU init/prefill triggered a C++ SIGSEGV before completing,
+        // permanently mark GPU disabled for this model and run reliably on CPU.
+        if (gpuGuardLockFile.exists()) {
+            gpuGuardLockFile.delete()
+            runCatching { gpuDisabledFlagFile.writeText("disabled_after_native_abort") }
+        }
+
+        val allowGpu = !gpuDisabledFlagFile.exists() && isOpenClLoadable()
+        val engine = if (allowGpu) {
+            try {
+                runCatching {
+                    if (!modelsDir.exists()) modelsDir.mkdirs()
+                    gpuGuardLockFile.writeText("initializing")
+                }
+                activeBackend = "GPU"
+                try {
+                    createEngineWithBackend(LlmInference.Backend.GPU, 2048)
+                } catch (_: Throwable) {
+                    createEngineWithBackend(LlmInference.Backend.GPU, 1280)
+                }
+            } catch (_: Throwable) {
+                runCatching { gpuGuardLockFile.delete() }
+                runCatching { gpuDisabledFlagFile.writeText("gpu_init_exception") }
+                createCpuEngine()
+            }
+        } else {
+            createCpuEngine()
         }
 
         cachedInference = engine
@@ -323,12 +369,31 @@ internal class MediaPipeLocalLlm(private val context: Context) {
     fun warmUp(): Long {
         val started = SystemClock.elapsedRealtime()
         getOrCreateEngine()
+        runCatching { if (gpuGuardLockFile.exists()) gpuGuardLockFile.delete() }
         return (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
     }
 
+    @Synchronized
     fun generateResponse(prompt: String): String {
         val engine = getOrCreateEngine()
-        return engine.generateResponse(prompt)
+        val output = try {
+            try {
+                val sessionOpts = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                    .setTopK(20)
+                    .setTemperature(0.35f)
+                    .setRandomSeed(42)
+                    .build()
+                LlmInferenceSession.createFromOptions(engine, sessionOpts).use { session ->
+                    session.addQueryChunk(prompt)
+                    session.generateResponse()
+                }
+            } catch (_: Throwable) {
+                engine.generateResponse(prompt)
+            }
+        } finally {
+            runCatching { if (gpuGuardLockFile.exists()) gpuGuardLockFile.delete() }
+        }
+        return output
             ?: throw NativeAiException(
                 "INVALID_RESPONSE",
                 "Local Gemma 3 MediaPipe model returned an empty response."

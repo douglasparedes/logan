@@ -2,7 +2,7 @@
 <defaultsMap>
     <entry>
         <key>ai_cloud_model_name</key>
-        <value>gemini-3-flash-preview</value>
+        <value>gemini-4-hydrogen</value>
     </entry>
     <entry>
         <key>ai_temperature</key>

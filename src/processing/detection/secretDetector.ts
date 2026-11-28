@@ -50,6 +50,20 @@ const BUILTIN_RULES: PatternRule[] = [
     confidence: ConfidenceLevel.HIGH,
   },
   {
+    category: SecretCategory.BEARER_TOKEN,
+    placeholderPrefix: 'AUTH_HEADER',
+    regex: /\bAuthorization\s*:\s*(?:Basic|Digest)\s+([A-Za-z0-9._~+/=-]{12,})/gi,
+    captureGroup: 1,
+    confidence: ConfidenceLevel.HIGH,
+  },
+  {
+    category: SecretCategory.BEARER_TOKEN,
+    placeholderPrefix: 'SESSION_TOKEN',
+    regex: /\b(?:x-auth-token|session[_-]?token|session[_-]?id|connect\.sid)\s*[:=]\s*["']?([A-Za-z0-9._~+/=%-]{14,})["']?/gi,
+    captureGroup: 1,
+    confidence: ConfidenceLevel.HIGH,
+  },
+  {
     category: SecretCategory.AWS_CREDENTIAL,
     placeholderPrefix: 'AWS_KEY',
     regex: /\b((?:AKIA|ASIA|AROA|AIDA)[0-9A-Z]{16})\b/g,
@@ -173,7 +187,8 @@ function resolveGroupSpan(
 function isTrivialOrAlreadyRedacted(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return true;
-  if (/^\[REDACTED_[A-Z0-9_]+\]$/.test(trimmed)) return true;
+  if (/^\[REDACTED[:_][A-Z0-9_]+\]$/.test(trimmed)) return true;
+  if (/^\[CUSTOM[:_][A-Z0-9_]+\]$/.test(trimmed)) return true;
   if (/^\*+$/.test(trimmed)) return true;
   if (IGNORED_TRIVIAL_VALUES.has(trimmed.toLowerCase())) return true;
   return false;
@@ -281,11 +296,17 @@ export function detectSensitiveData(
   }
 
   const counters = new Map<string, number>();
+  const referentialPlaceholders = new Map<string, string>();
 
   return nonOverlapping.map((m, idx) => {
-    const nextNum = (counters.get(m.placeholderPrefix) || 0) + 1;
-    counters.set(m.placeholderPrefix, nextNum);
-    const placeholder = `[REDACTED_${m.placeholderPrefix}_${String(nextNum).padStart(3, '0')}]`;
+    const valueKey = `${m.placeholderPrefix}\u0000${m.originalValue}`;
+    let placeholder = referentialPlaceholders.get(valueKey);
+    if (!placeholder) {
+      const nextNum = (counters.get(m.placeholderPrefix) || 0) + 1;
+      counters.set(m.placeholderPrefix, nextNum);
+      placeholder = `[REDACTED_${m.placeholderPrefix}_${String(nextNum).padStart(3, '0')}]`;
+      referentialPlaceholders.set(valueKey, placeholder);
+    }
     const { lineNumber, columnStart, lineText } = computeLineAndColumn(normalized, m.startIndex);
 
     return {

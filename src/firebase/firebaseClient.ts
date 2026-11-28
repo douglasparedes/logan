@@ -380,6 +380,14 @@ export function getActiveRemoteAiConfig(): RemoteAiConfig {
   return { ...cachedRemoteValues };
 }
 
+/**
+ * Syncs native Android Remote Config values into the JS runtime cache so
+ * `getActiveRemoteAiConfig()` stays consistent even without Web Firebase keys.
+ */
+export function setExternalRemoteAiConfig(cfg: RemoteAiConfig): void {
+  cachedRemoteValues = { ...cfg };
+}
+
 export function subscribeToFirebaseAuth(
   callback: (user: FirebaseAuthUser | null) => void
 ): () => void {
@@ -469,12 +477,40 @@ export async function syncSanitizedAnalysisToFirestore(analysis: SavedAnalysis):
     undeterminedRootCause: Boolean(analysis.diagnosis.undeterminedRootCause),
   };
 
+  const inv = analysis.investigation;
+  const cleanInvestigation = inv
+    ? {
+        schemaVersion: inv.schemaVersion || 1,
+        id: inv.id.slice(0, 128),
+        createdAt: inv.createdAt.slice(0, 64),
+        status: inv.status,
+        title: inv.title.slice(0, 1000),
+        severity: inv.severity,
+        summary: inv.summary.slice(0, 20000),
+        ...(inv.aiConfidence ? { aiConfidence: inv.aiConfidence } : {}),
+        observedFacts: inv.observedFacts.slice(0, 50),
+        rootCauseHypotheses: inv.rootCauseHypotheses.slice(0, 50),
+        recommendedActions: inv.recommendedActions.slice(0, 50),
+        evidence: inv.evidence.slice(0, 100),
+        missingContext: inv.missingContext.slice(0, 50),
+        caveats: inv.caveats.slice(0, 50),
+        ...(inv.omittedMaterialNote
+          ? { omittedMaterialNote: inv.omittedMaterialNote.slice(0, 2000) }
+          : {}),
+        inference: inv.inference,
+        verification: inv.verification,
+        trace: inv.trace.slice(0, 30),
+      }
+    : null;
+
   // Strictly matches `hasOnlyAllowedFields` in firestore.rules (no originalLog, no redactions!)
   const sanitizedPayload: Record<string, unknown> = {
     id: analysis.id,
     title: analysis.title.slice(0, 300),
+    ...(analysis.sourceName ? { sourceName: analysis.sourceName.slice(0, 160) } : {}),
     sanitizedLog: analysis.sanitizedLog.slice(0, 200000),
     diagnosis: cleanDiagnosis,
+    ...(cleanInvestigation ? { investigation: cleanInvestigation } : {}),
     severity: analysis.severity,
     category: analysis.category.slice(0, 80),
     inferenceSource: analysis.inferenceSource,
@@ -516,8 +552,14 @@ export async function pullSanitizedAnalysesFromFirestore(): Promise<SavedAnalysi
       items.push({
         id: d.id,
         title: String(d.title || 'Diagnosis'),
+        ...(typeof d.sourceName === 'string' && d.sourceName
+          ? { sourceName: d.sourceName }
+          : {}),
         sanitizedLog: d.sanitizedLog,
         diagnosis: d.diagnosis as SavedAnalysis['diagnosis'],
+        ...(d.investigation && typeof d.investigation === 'object'
+          ? { investigation: d.investigation as SavedAnalysis['investigation'] }
+          : {}),
         severity: d.severity as SavedAnalysis['severity'],
         category: d.category as SavedAnalysis['category'],
         inferenceSource: d.inferenceSource as SavedAnalysis['inferenceSource'],
@@ -542,7 +584,7 @@ export async function syncSafePreferencesToFirestore(settings: AppSettings): Pro
   if (!cachedFirestore || !cachedAuth?.currentUser) return false;
   const uid = cachedAuth.currentUser.uid;
 
-  const cleanPatterns: CustomRedactionPattern[] = settings.customPatterns.slice(0, 50).map((p) => ({
+  const cleanPatterns: CustomRedactionPattern[] = settings.customPatterns.slice(0, 10).map((p) => ({
     id: p.id.slice(0, 128),
     label: p.label.slice(0, 300),
     pattern: p.pattern.slice(0, 2000),
@@ -555,6 +597,9 @@ export async function syncSafePreferencesToFirestore(settings: AppSettings): Pro
       theme: settings.theme,
       defaultInferenceMode: settings.defaultInferenceMode,
       cloudFallbackPermitted: Boolean(settings.cloudFallbackPermitted),
+      ...(settings.preferredCloudModel?.trim()
+        ? { preferredCloudModel: settings.preferredCloudModel.trim().slice(0, 120) }
+        : {}),
       retentionDays: settings.retentionDays,
       customPatterns: cleanPatterns,
       updatedAt: new Date().toISOString(),
@@ -574,6 +619,9 @@ export async function pullSafePreferencesFromFirestore(): Promise<Partial<AppSet
   const patch: Partial<AppSettings> = {};
   if (data.theme === 'system' || data.theme === 'dark' || data.theme === 'light') {
     patch.theme = data.theme;
+  }
+  if (typeof data.preferredCloudModel === 'string' && data.preferredCloudModel.trim()) {
+    patch.preferredCloudModel = data.preferredCloudModel.trim();
   }
   if (Array.isArray(data.customPatterns)) {
     patch.customPatterns = data.customPatterns as CustomRedactionPattern[];

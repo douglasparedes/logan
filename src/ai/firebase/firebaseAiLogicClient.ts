@@ -14,6 +14,7 @@ import {
   RuntimeAvailabilityStatus,
   SeverityLevel,
   StepPriority,
+  isCarbonDeepModel,
   type AnalysisRequest,
   type AnalysisResult,
 } from '../../core/domain/types';
@@ -23,13 +24,23 @@ import {
   getActiveRemoteAiConfig,
   getConfiguredFirebaseApp,
 } from '../../firebase/firebaseClient';
+import {
+  buildEvidenceWorkspace,
+  buildLocalEvidenceBundle,
+} from '../../processing';
 import { groundDiagnosisEvidence } from '../../processing/windowing/logWindowing';
 import {
   mapGeminiError,
   normalizeDiagnosisPayload,
   parseDiagnosisJsonResiliently,
 } from '../gemini/geminiApiClient';
+import { buildVerifiedLocalModelInvestigation } from '../investigator/localInvestigator';
 import { buildDiagnosisPrompt } from '../prompts/diagnosisPrompt';
+import { buildOnDeviceInvestigationPrompt } from '../prompts/investigatorPrompts';
+import {
+  investigationToStructuredDiagnosis,
+  structuredDiagnosisToInvestigation,
+} from '../schemas/investigationSchema';
 
 interface ChromePromptLanguageModelStatic {
   availability?: (options?: Record<string, unknown>) => Promise<string>;
@@ -176,65 +187,70 @@ export const DIAGNOSIS_RESPONSE_SCHEMA = Schema.object({
   },
 });
 
-const ON_DEVICE_JSON_CONSTRAINT = {
+const ON_DEVICE_INVESTIGATION_JSON_CONSTRAINT = {
   type: 'object',
   required: [
+    'status',
     'title',
-    'summary',
     'severity',
-    'category',
-    'probableCauses',
-    'evidence',
-    'recommendedSteps',
+    'summary',
+    'observedFacts',
+    'rootCauseHypotheses',
+    'recommendedActions',
     'missingContext',
     'caveats',
-    'undeterminedRootCause',
   ],
   properties: {
+    status: { type: 'string', enum: ['complete', 'partial', 'insufficient_evidence'] },
     title: { type: 'string' },
+    severity: {
+      type: 'string',
+      enum: ['critical', 'high', 'medium', 'low', 'info', 'unknown'],
+    },
     summary: { type: 'string' },
-    severity: { type: 'string', enum: Object.values(SeverityLevel) },
-    category: { type: 'string', enum: Object.values(ErrorCategory) },
-    probableCauses: {
+    aiConfidence: { type: 'string', enum: ['low', 'medium', 'high'] },
+    observedFacts: {
       type: 'array',
       items: {
         type: 'object',
-        required: ['title', 'explanation', 'confidence', 'isHypothesis'],
+        required: ['title', 'text', 'supportingEvidenceIds'],
         properties: {
           title: { type: 'string' },
-          explanation: { type: 'string' },
-          confidence: { type: 'string', enum: Object.values(ConfidenceLevel) },
-          isHypothesis: { type: 'boolean' },
+          text: { type: 'string' },
+          supportingEvidenceIds: { type: 'array', items: { type: 'string' } },
+          confidence: { type: 'string', enum: ['low', 'medium', 'high'] },
         },
       },
     },
-    evidence: {
+    rootCauseHypotheses: {
       type: 'array',
       items: {
         type: 'object',
-        required: ['startLine', 'endLine', 'explanation'],
+        required: ['title', 'text', 'supportingEvidenceIds', 'verificationNote'],
         properties: {
-          startLine: { type: 'integer' },
-          endLine: { type: 'integer' },
-          explanation: { type: 'string' },
+          title: { type: 'string' },
+          text: { type: 'string' },
+          supportingEvidenceIds: { type: 'array', items: { type: 'string' } },
+          confidence: { type: 'string', enum: ['low', 'medium', 'high'] },
+          verificationNote: { type: 'string' },
         },
       },
     },
-    recommendedSteps: {
+    recommendedActions: {
       type: 'array',
       items: {
         type: 'object',
-        required: ['title', 'explanation', 'priority'],
+        required: ['title', 'text', 'supportingEvidenceIds', 'priority'],
         properties: {
           title: { type: 'string' },
-          explanation: { type: 'string' },
-          priority: { type: 'string', enum: Object.values(StepPriority) },
+          text: { type: 'string' },
+          supportingEvidenceIds: { type: 'array', items: { type: 'string' } },
+          priority: { type: 'string', enum: ['immediate', 'high', 'medium', 'low'] },
         },
       },
     },
     missingContext: { type: 'array', items: { type: 'string' } },
     caveats: { type: 'array', items: { type: 'string' } },
-    undeterminedRootCause: { type: 'boolean' },
   },
 };
 
@@ -313,21 +329,41 @@ export async function analyzeWithFirebaseWebAiLogic(
   }
 
   const app = getConfiguredFirebaseApp() ?? (await configureFirebaseRuntime());
-  const maxLogChars =
-    request.mode === InferenceMode.LOCAL_ONLY
-      ? remoteCfg.maxOnDeviceLogChars
-      : remoteCfg.maxCloudLogChars;
+  const isStrictLocal = request.mode === InferenceMode.LOCAL_ONLY;
+  const maxLogChars = isStrictLocal
+    ? remoteCfg.maxOnDeviceLogChars
+    : remoteCfg.maxCloudLogChars;
 
-  const prompt = buildDiagnosisPrompt(request, {
-    maxLogChars,
-    extraGuidance: remoteCfg.promptGuidance,
-  });
+  const localWorkspace = isStrictLocal
+    ? buildEvidenceWorkspace({
+        sourceId: request.sourceId || 'src_primary',
+        sourceName: request.sourceName || 'pasted-log.txt',
+        sanitizedLog: request.sanitizedLog,
+      })
+    : null;
+  const localBundle = localWorkspace
+    ? buildLocalEvidenceBundle(localWorkspace, Math.min(2600, maxLogChars))
+    : null;
 
+  const prompt =
+    isStrictLocal && localBundle
+      ? buildOnDeviceInvestigationPrompt({
+          bundle: localBundle,
+          preprocessing: request.preprocessing,
+          userQuestion: request.userQuestion,
+          extraGuidance: remoteCfg.promptGuidance,
+        })
+      : buildDiagnosisPrompt(request, {
+          maxLogChars,
+          extraGuidance: remoteCfg.promptGuidance,
+        });
+
+  const requestedAt = new Date().toISOString();
   const started = performance.now();
 
   // If Firebase App is not configured yet, still support 100% offline Chrome Gemini Nano in LOCAL_ONLY mode
   if (!app) {
-    if (request.mode !== InferenceMode.LOCAL_ONLY) {
+    if (!isStrictLocal) {
       throw new LoganAIError(
         'MODEL_UNAVAILABLE',
         'Firebase Web configuration is required for Firebase AI Logic hybrid/cloud inference.'
@@ -347,22 +383,82 @@ export async function analyzeWithFirebaseWebAiLogic(
       try {
         const rawText = await session.prompt(prompt, {
           signal: request.signal,
-          responseConstraint: ON_DEVICE_JSON_CONSTRAINT,
+          responseConstraint: ON_DEVICE_INVESTIGATION_JSON_CONSTRAINT,
         });
+        const elapsedMs = Math.max(1, Math.round(performance.now() - started));
+        const caveatNotice = 'Analyzed 100% locally in Chrome using built-in Gemini Nano.';
+
+        const directVerified = buildVerifiedLocalModelInvestigation({
+          rawJsonText: rawText,
+          request: {
+            sourceId: request.sourceId,
+            sourceName: request.sourceName,
+            sanitizedLog: request.sanitizedLog,
+            userQuestion: request.userQuestion,
+            preprocessing: request.preprocessing,
+            securitySummary: request.securitySummary,
+            secretFindings: request.secretFindings,
+            customPatterns: request.customPatterns,
+            maxLocalChars: Math.min(2600, maxLogChars),
+          },
+          provider: 'chrome-prompt-api',
+          modelId: 'gemini-nano-chrome',
+          localEngine: 'CHROME_GEMINI_NANO',
+          requestedAt,
+          elapsedMs,
+        });
+
+        if (directVerified) {
+          directVerified.caveats = [...directVerified.caveats, caveatNotice];
+          const diagnosis = investigationToStructuredDiagnosis(
+            directVerified,
+            request.preprocessing.primaryCategory,
+            request.securitySummary
+          );
+          return {
+            diagnosis,
+            investigation: directVerified,
+            sourceName: request.sourceName,
+            inferenceSource: InferenceSource.ON_DEVICE,
+            localEngine: 'CHROME_GEMINI_NANO',
+            modeUsed: InferenceMode.LOCAL_ONLY,
+            elapsedMs,
+            modelName: 'gemini-nano-chrome',
+            isSampleData: false,
+            caveatNotice,
+          };
+        }
+
         const parsed = parseDiagnosisJsonResiliently(rawText);
         const normalized = normalizeDiagnosisPayload(parsed, request.preprocessing.primaryCategory);
         const diagnosis = groundDiagnosisEvidence(normalized, request.sanitizedLog);
         diagnosis.securityFindings = request.securitySummary;
-
-        return {
+        const investigation = structuredDiagnosisToInvestigation({
           diagnosis,
+          sanitizedLog: request.sanitizedLog,
+          sourceId: request.sourceId,
+          sourceName: request.sourceName,
           inferenceSource: InferenceSource.ON_DEVICE,
           localEngine: 'CHROME_GEMINI_NANO',
           modeUsed: InferenceMode.LOCAL_ONLY,
-          elapsedMs: Math.max(1, Math.round(performance.now() - started)),
+          modelName: 'gemini-nano-chrome',
+          elapsedMs,
+          caveatNotice,
+          secretFindings: request.secretFindings,
+          customPatterns: request.customPatterns,
+        });
+
+        return {
+          diagnosis,
+          investigation,
+          sourceName: request.sourceName,
+          inferenceSource: InferenceSource.ON_DEVICE,
+          localEngine: 'CHROME_GEMINI_NANO',
+          modeUsed: InferenceMode.LOCAL_ONLY,
+          elapsedMs,
           modelName: 'gemini-nano-chrome',
           isSampleData: false,
-          caveatNotice: 'Analyzed 100% locally in Chrome using built-in Gemini Nano.',
+          caveatNotice,
         };
       } finally {
         session.destroy?.();
@@ -379,13 +475,13 @@ export async function analyzeWithFirebaseWebAiLogic(
       useLimitedUseAppCheckTokens: true,
     });
 
-    const fbMode =
-      request.mode === InferenceMode.LOCAL_ONLY
-        ? FirebaseInferenceMode.ONLY_ON_DEVICE
-        : request.mode === InferenceMode.CLOUD_ONLY
-          ? FirebaseInferenceMode.ONLY_IN_CLOUD
-          : FirebaseInferenceMode.PREFER_ON_DEVICE;
+    const fbMode = isStrictLocal
+      ? FirebaseInferenceMode.ONLY_ON_DEVICE
+      : request.mode === InferenceMode.CLOUD_ONLY
+        ? FirebaseInferenceMode.ONLY_IN_CLOUD
+        : FirebaseInferenceMode.PREFER_ON_DEVICE;
 
+    const activeCloudModel = request.preferredModelId?.trim() || remoteCfg.cloudModelName;
     const model = getGenerativeModel(ai, {
       mode: fbMode,
       onDeviceParams: {
@@ -394,13 +490,15 @@ export async function analyzeWithFirebaseWebAiLogic(
           expectedOutputs: [{ type: 'text', languages: ['en'] }],
         },
         promptOptions: {
-          responseConstraint: ON_DEVICE_JSON_CONSTRAINT,
+          responseConstraint: isStrictLocal
+            ? ON_DEVICE_INVESTIGATION_JSON_CONSTRAINT
+            : undefined,
         },
       },
       inCloudParams: {
-        model: remoteCfg.cloudModelName,
+        model: activeCloudModel,
         generationConfig: {
-          temperature: remoteCfg.temperature,
+          ...(isCarbonDeepModel(activeCloudModel) ? {} : { temperature: remoteCfg.temperature }),
           responseMimeType: 'application/json',
           responseSchema: DIAGNOSIS_RESPONSE_SCHEMA,
         },
@@ -428,37 +526,99 @@ export async function analyzeWithFirebaseWebAiLogic(
             ? InferenceSource.IN_CLOUD
             : InferenceSource.ON_DEVICE;
 
-    if (request.mode === InferenceMode.LOCAL_ONLY && actualSource === InferenceSource.IN_CLOUD) {
+    if (isStrictLocal && actualSource === InferenceSource.IN_CLOUD) {
       throw new LoganAIError(
         'MODEL_UNAVAILABLE',
         'Local-only constraint violated; rejected non-local execution.'
       );
     }
 
-    const parsed = parseDiagnosisJsonResiliently(rawText);
-    const normalized = normalizeDiagnosisPayload(parsed, request.preprocessing.primaryCategory);
-    const groundingSource =
-      request.mode === InferenceMode.LOCAL_ONLY
-        ? request.sanitizedLog
-        : request.cloudSafeLog || request.sanitizedLog;
-    const diagnosis = groundDiagnosisEvidence(normalized, groundingSource);
-    diagnosis.securityFindings = request.securitySummary;
-
+    const elapsedMs = Math.max(1, Math.round(performance.now() - started));
     const modelUsed =
-      actualSource === InferenceSource.ON_DEVICE ? 'gemini-nano-chrome' : remoteCfg.cloudModelName;
+      actualSource === InferenceSource.ON_DEVICE ? 'gemini-nano-chrome' : activeCloudModel;
     const caveatNotice =
       actualSource === InferenceSource.ON_DEVICE
         ? 'Analyzed 100% locally in Chrome using Gemini Nano via Firebase AI Logic.'
         : request.mode === InferenceMode.HYBRID_ALLOWED
-          ? `On-device Gemini Nano unavailable; sanitized log analyzed via Firebase AI Logic (${remoteCfg.cloudModelName}) with App Check protection.`
-          : `Analyzed via Firebase AI Logic (${remoteCfg.cloudModelName}) with App Check protection.`;
+          ? `On-device Gemini Nano unavailable; sanitized log analyzed via Firebase AI Logic (${activeCloudModel}) with App Check protection.`
+          : `Analyzed via Firebase AI Logic (${activeCloudModel}) with App Check protection.`;
+    const resolvedLocalEngine =
+      actualSource === InferenceSource.ON_DEVICE ? 'CHROME_GEMINI_NANO' : undefined;
+
+    if (isStrictLocal && actualSource === InferenceSource.ON_DEVICE) {
+      const directVerified = buildVerifiedLocalModelInvestigation({
+        rawJsonText: rawText,
+        request: {
+          sourceId: request.sourceId,
+          sourceName: request.sourceName,
+          sanitizedLog: request.sanitizedLog,
+          userQuestion: request.userQuestion,
+          preprocessing: request.preprocessing,
+          securitySummary: request.securitySummary,
+          secretFindings: request.secretFindings,
+          customPatterns: request.customPatterns,
+          maxLocalChars: Math.min(2600, maxLogChars),
+        },
+        provider: 'firebase-ai-logic',
+        modelId: modelUsed,
+        localEngine: 'CHROME_GEMINI_NANO',
+        requestedAt,
+        elapsedMs,
+      });
+
+      if (directVerified) {
+        directVerified.caveats = [...directVerified.caveats, caveatNotice];
+        const diagnosis = investigationToStructuredDiagnosis(
+          directVerified,
+          request.preprocessing.primaryCategory,
+          request.securitySummary
+        );
+        return {
+          diagnosis,
+          investigation: directVerified,
+          sourceName: request.sourceName,
+          inferenceSource: actualSource,
+          localEngine: resolvedLocalEngine,
+          modeUsed: request.mode,
+          elapsedMs,
+          modelName: modelUsed,
+          isSampleData: false,
+          caveatNotice,
+        };
+      }
+    }
+
+    const parsed = parseDiagnosisJsonResiliently(rawText);
+    const normalized = normalizeDiagnosisPayload(parsed, request.preprocessing.primaryCategory);
+    const groundingSource = isStrictLocal
+      ? request.sanitizedLog
+      : request.cloudSafeLog || request.sanitizedLog;
+    const diagnosis = groundDiagnosisEvidence(normalized, groundingSource);
+    diagnosis.securityFindings = request.securitySummary;
+
+    const investigation = structuredDiagnosisToInvestigation({
+      diagnosis,
+      sanitizedLog: groundingSource,
+      sourceId: request.sourceId,
+      sourceName: request.sourceName,
+      inferenceSource: actualSource,
+      localEngine: resolvedLocalEngine,
+      modeUsed: request.mode,
+      modelName: modelUsed,
+      elapsedMs,
+      caveatNotice,
+      secretFindings: request.secretFindings,
+      customPatterns: request.customPatterns,
+    });
 
     return {
       diagnosis,
+      investigation,
+      sourceName: request.sourceName,
       inferenceSource: actualSource,
-      localEngine: actualSource === InferenceSource.ON_DEVICE ? 'CHROME_GEMINI_NANO' : undefined,
+      localEngine: resolvedLocalEngine,
       modeUsed: request.mode,
-      elapsedMs: Math.max(1, Math.round(performance.now() - started)),
+      elapsedMs,
       modelName: modelUsed,
       isSampleData: false,
       caveatNotice,

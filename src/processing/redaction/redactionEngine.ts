@@ -1,10 +1,12 @@
 import {
   ConfidenceLevel,
   SecretCategory,
+  type CustomRedactionPattern,
   type RedactionResult,
   type SecretFinding,
   type SecurityFindingSummary,
 } from '../../core/domain/types';
+import { detectSensitiveData } from '../detection/secretDetector';
 
 function formatLinePreservingReplacement(originalValue: string, basePlaceholder: string): string {
   const lineCount = originalValue.split('\n').length;
@@ -121,11 +123,20 @@ export function addManualRedactionFindings(
   const overlapsExisting = (start: number, end: number): boolean =>
     sortedExisting.some((f) => start < f.endIndex && end > f.startIndex);
 
-  let manualSeq =
-    existingFindings.filter((f) => f.isManual || f.placeholder.startsWith('[REDACTED_MANUAL_'))
-      .length;
+  const distinctManualPlaceholders = new Set(
+    existingFindings
+      .filter((f) => f.isManual || f.placeholder.startsWith('[REDACTED_MANUAL_'))
+      .map((f) => f.placeholder)
+  );
+  const manualSeq = distinctManualPlaceholders.size + 1;
+  const existingMatchPlaceholder = existingFindings.find(
+    (f) => f.originalValue === needle
+  )?.placeholder;
+  const sharedPlaceholder =
+    existingMatchPlaceholder || `[REDACTED_MANUAL_${String(manualSeq).padStart(3, '0')}]`;
 
   const additions: SecretFinding[] = [];
+  let occurrenceIdx = 0;
   let searchFrom = 0;
 
   while (searchFrom <= normalized.length - needle.length) {
@@ -134,7 +145,7 @@ export function addManualRedactionFindings(
     const endIdx = idx + needle.length;
 
     if (!overlapsExisting(idx, endIdx)) {
-      manualSeq += 1;
+      occurrenceIdx += 1;
       const before = normalized.slice(0, idx);
       const lastNewline = before.lastIndexOf('\n');
       const lineNumber = before.split('\n').length;
@@ -143,11 +154,10 @@ export function addManualRedactionFindings(
       const nextNewline = normalized.indexOf('\n', idx);
       const lineText = normalized.slice(lineStart, nextNewline === -1 ? normalized.length : nextNewline);
 
-      const defaultPlaceholder = `[REDACTED_MANUAL_${String(manualSeq).padStart(3, '0')}]`;
       additions.push({
-        id: `manual_${Date.now()}_${manualSeq}`,
+        id: `manual_${Date.now()}_${manualSeq}_${occurrenceIdx}`,
         category: SecretCategory.CUSTOM_PATTERN,
-        placeholder: defaultPlaceholder,
+        placeholder: sharedPlaceholder,
         customPlaceholder: customPlaceholder?.trim() || undefined,
         originalValue: needle,
         lineNumber,
@@ -186,4 +196,49 @@ export function summarizeSecurityFindings(findings: SecretFinding[]): SecurityFi
     count: counts.count,
     redactedCount: counts.redactedCount,
   }));
+}
+
+/**
+ * Runs a second-pass secret scan and known-finding replacement on AI-generated output
+ * or outbound share exports so no secret can accidentally leave the app.
+ */
+export function sanitizeGeneratedText(
+  input: string,
+  knownFindings: SecretFinding[] = [],
+  customPatterns: CustomRedactionPattern[] = []
+): { sanitizedText: string; redactionsApplied: number } {
+  if (!input) {
+    return { sanitizedText: '', redactionsApplied: 0 };
+  }
+
+  let working = input.replace(/\r\n/g, '\n');
+  let redactionsApplied = 0;
+
+  const activeKnown = knownFindings
+    .filter((f) => !f.isFalsePositive && f.originalValue && f.originalValue.trim().length >= 4)
+    .sort((a, b) => b.originalValue.length - a.originalValue.length);
+
+  for (const finding of activeKnown) {
+    const rawSecret = finding.originalValue;
+    if (working.includes(rawSecret)) {
+      const replacement = (finding.customPlaceholder || finding.placeholder).trim() || '[REDACTED]';
+      const parts = working.split(rawSecret);
+      redactionsApplied += parts.length - 1;
+      working = parts.join(replacement);
+    }
+  }
+
+  const secondaryFindings = detectSensitiveData(working, customPatterns);
+  if (secondaryFindings.length > 0) {
+    const applied = applyRedactions(working, secondaryFindings, {
+      forceMaskUnlessFalsePositive: true,
+    });
+    redactionsApplied += applied.activeRedactionCount;
+    working = applied.sanitizedLog;
+  }
+
+  return {
+    sanitizedText: working,
+    redactionsApplied,
+  };
 }

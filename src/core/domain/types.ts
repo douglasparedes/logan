@@ -199,8 +199,42 @@ export interface RemoteAiConfig {
   lastFetchedAt: string | null;
 }
 
+export const CLOUD_MODEL_HYDROGEN = 'gemini-4-hydrogen';
+export const CLOUD_MODEL_CARBON = 'gemini-4-carbon';
+
+export interface CloudModelOption {
+  id: string;
+  title: string;
+  tierLabel: string;
+  maxSteps: number;
+  description: string;
+}
+
+export const CLOUD_INVESTIGATOR_MODELS: readonly CloudModelOption[] = [
+  {
+    id: CLOUD_MODEL_HYDROGEN,
+    title: 'Gemini 4 Hydrogen',
+    tierLabel: 'Standard · 6 steps',
+    maxSteps: 6,
+    description:
+      'Fast, cost-efficient multi-step triage for common exceptions, connection errors, and single-service logs.',
+  },
+  {
+    id: CLOUD_MODEL_CARBON,
+    title: 'Gemini 4 Carbon',
+    tierLabel: 'Advanced · 10 steps',
+    maxSteps: 10,
+    description:
+      'Deeper multi-hypothesis reasoning and 10-step evidence inspection for complex stack traces, race conditions, and cascading failures.',
+  },
+];
+
+export function isCarbonDeepModel(modelId?: string | null): boolean {
+  return Boolean(modelId && modelId.trim().toLowerCase().includes('carbon'));
+}
+
 export const DEFAULT_REMOTE_AI_CONFIG: RemoteAiConfig = {
-  cloudModelName: 'gemini-3-flash-preview',
+  cloudModelName: CLOUD_MODEL_HYDROGEN,
   temperature: 0.2,
   maxOnDeviceLogChars: 3500,
   maxCloudLogChars: 28000,
@@ -230,8 +264,12 @@ export interface FirebaseEcosystemStatus {
 export interface RuntimeStatus {
   availability: RuntimeAvailabilityStatus;
   platform: 'android-capacitor' | 'browser-preview';
+  provider?: string;
   localEngine?: LocalAiEngine;
   geminiNanoSupported: boolean;
+  modelReady?: boolean;
+  warmedUp?: boolean;
+  inferenceAvailable?: boolean;
   aiCoreInstalled?: boolean;
   aiCoreDiagnostic?: AiCoreDiagnostic | null;
   localMediaPipeReady?: boolean;
@@ -248,19 +286,28 @@ export interface RuntimeStatus {
 }
 
 export interface AnalysisRequest {
+  sourceId?: string;
+  sourceName?: string;
   sanitizedLog: string;
   cloudSafeLog?: string;
   mode: InferenceMode;
   userQuestion?: string;
   preprocessing: LogPreprocessingMetadata;
   securitySummary: SecurityFindingSummary[];
+  secretFindings?: SecretFinding[];
+  customPatterns?: CustomRedactionPattern[];
   explicitCloudConsent: boolean;
+  preferredModelId?: string;
   geminiApiKey?: string;
+  maxInvestigationSteps?: number;
+  onTraceStep?: (step: import('./investigationTypes').InvestigationTraceStep) => void;
   signal?: AbortSignal;
 }
 
 export interface AnalysisResult {
   diagnosis: StructuredDiagnosis;
+  investigation?: import('./investigationTypes').InvestigationResult;
+  sourceName?: string;
   inferenceSource: InferenceSource;
   localEngine?: LocalAiEngine;
   modeUsed: InferenceMode;
@@ -282,9 +329,11 @@ export interface RedactionRecord {
 export interface SavedAnalysis {
   id: string;
   title: string;
+  sourceName?: string;
   originalLog?: string;
   sanitizedLog: string;
   diagnosis: StructuredDiagnosis;
+  investigation?: import('./investigationTypes').InvestigationResult;
   severity: SeverityLevel;
   category: ErrorCategory;
   inferenceSource: InferenceSource;
@@ -311,6 +360,7 @@ export interface AppSettings {
   defaultInferenceMode: InferenceMode;
   cloudFallbackPermitted: boolean;
   cloudSyncEnabled: boolean;
+  preferredCloudModel?: string;
   geminiApiKey?: string;
   firebaseWebConfigJson?: string;
   appCheckSiteKey?: string;
@@ -326,6 +376,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   defaultInferenceMode: InferenceMode.LOCAL_ONLY,
   cloudFallbackPermitted: false,
   cloudSyncEnabled: false,
+  preferredCloudModel: 'gemini-4-hydrogen',
   geminiApiKey: '',
   firebaseWebConfigJson: '',
   appCheckSiteKey: '',

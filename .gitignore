@@ -16,10 +16,12 @@ coverage/
 .DS_Store
 Thumbs.db
 
-# Firebase & Android local caches
+# Firebase & Android local caches / project-specific configs
 .firebase/
 android/.kotlin/
 android/local.properties
+!android/local.properties.example
+android/app/google-services.json
 
 # Hackathon demo video workspace (Remotion, ElevenLabs audio, footage & renders)
 demo-video/

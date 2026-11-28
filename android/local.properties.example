@@ -1,0 +1,8 @@
+# Copy this file to `android/local.properties` for local Android builds.
+# Android Studio automatically populates `sdk.dir` when opening `android/`.
+# sdk.dir=/path/to/Android/Sdk
+
+# Optional: Firebase App Check Debug Token UUID registered in
+# Firebase Console -> App Check -> Apps -> Manage debug tokens.
+# Leave blank if testing with On-Device AI, local deterministic triage, or Option 3 (Gemini API Key).
+APP_CHECK_DEBUG_TOKEN=

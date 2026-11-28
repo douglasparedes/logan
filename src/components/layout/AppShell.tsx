@@ -117,8 +117,8 @@ export function AppShell({
             wide ? 'max-w-5xl' : 'max-w-3xl'
           } ${
             hideMobileNav
-              ? 'pb-[calc(6.75rem+env(safe-area-inset-bottom,0px))]'
-              : 'pb-[calc(6rem+env(safe-area-inset-bottom,0px))]'
+              ? 'pb-[calc(6.75rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))]'
+              : 'pb-[calc(6rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))]'
           }`}
         >
           {children}

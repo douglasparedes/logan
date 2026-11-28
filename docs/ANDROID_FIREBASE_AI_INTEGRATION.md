@@ -22,13 +22,14 @@ This document explains the production and development setup for `logan` across *
 
 | Tier | Mode | Engine (`localEngine`) | SDK / Runtime | UI Badge |
 | :--- | :--- | :--- | :--- | :--- |
-| **1** | `LOCAL_ONLY` | `AICORE_GEMINI_NANO` | `com.google.mlkit:genai-prompt` (Android AICore) | `On-device · Gemini Nano` |
-| **2** | `LOCAL_ONLY` | `MEDIAPIPE_GEMMA` | `com.google.mediapipe:tasks-genai` (`gemma-3-1b-it-int4`, GPU → CPU) | `On-device · Gemma 3` |
+| **1** | `LOCAL_ONLY` | `AICORE_GEMINI_NANO` | `com.google.firebase:firebase-ai` + `firebase-ai-ondevice` (`ONLY_ON_DEVICE`), with `com.google.mlkit:genai-prompt` offline fallback when unconfigured | `On-device · Gemini Nano` |
+| **2** | `LOCAL_ONLY` | `MEDIAPIPE_GEMMA` | `com.google.mediapipe:tasks-genai` (`gemma-3-1b-it-int4`, GPU → CPU, 2048 KV window) | `On-device · Gemma 3` |
 | **3** | `LOCAL_ONLY` | `DETERMINISTIC_RULES` | TypeScript rule-based engine (`logan-deterministic-rules-v1`) | `Local rules` |
-| **4** | `HYBRID_ALLOWED` | `AICORE_GEMINI_NANO` or `undefined` | `com.google.firebase:firebase-ai` (`PREFER_ON_DEVICE`, App Check) | `On-device · Gemini Nano` or `Cloud Gemini` |
+| **4** | `CLOUD_ONLY` / `HYBRID_ALLOWED` | `AICORE_GEMINI_NANO` or `undefined` | `com.google.firebase:firebase-ai` (`ONLY_IN_CLOUD` for Hydrogen/Carbon tool loop; `PREFER_ON_DEVICE` for single-pass hybrid, App Check) | `On-device · Gemini Nano` or `Cloud Gemini` |
 
-### Why Both ML Kit GenAI and Firebase AI Logic Are Included on Android
-- **ML Kit GenAI Prompt API (`com.google.mlkit:genai-prompt:1.0.0-beta5`):** Talks directly to Android's system `com.google.android.aicore` service for `LOCAL_ONLY` Gemini Nano execution **even when `google-services.json` is not configured**.
+### Why Both Firebase AI Logic On-Device and ML Kit GenAI Are Included on Android
+- **Firebase AI Logic On-Device (`com.google.firebase:firebase-ai-ondevice:16.0.0-beta01`):** Primary path whenever `google-services.json` is configured—checks status via `FirebaseAIOnDevice.checkStatus()`, downloads via `FirebaseAIOnDevice.download()`, and executes strictly via `Firebase.ai` with `OnDeviceConfig(mode = InferenceMode.ONLY_ON_DEVICE)` and App Check protection.
+- **ML Kit GenAI Prompt API (`com.google.mlkit:genai-prompt:1.0.0-beta5`):** Zero-config offline fallback talking directly to Android's system `com.google.android.aicore` service when `google-services.json` is not supplied.
 - **Manifest Visibility (`AndroidManifest.xml`):** Declares `<queries><package android:name="com.google.android.aicore" /></queries>` so Android 11+ (API 30+) package visibility permits inspecting AICore installation and distinguishing stub APKs from updatable AICore builds.
 - **4,000-Token Context Window Fit:** Default `ai_max_on_device_log_chars` is set to `3500` so line-numbered excerpts plus structured JSON instructions stay safely inside AICore Gemini Nano's 4K total token budget.
 - **Troubleshooting Supported Flagships:** On freshly reset Pixel / Samsung / Snapdragon 8 Gen 3+ devices where AICore reports `DOWNLOADABLE` or `601/606`, open **Settings → Developer options → AICore Settings**, enable **AICore Persistent**, and update **Android AICore** via Google Play over Wi-Fi.
@@ -84,7 +85,7 @@ Firebase AI Logic calls initialize `Firebase.ai(backend = GenerativeBackend.goog
 
 1. Build and sync web assets into the Capacitor Android project:
    ```bash
-   C:\Users\dougl\.bun\bin\bun.exe run cap:sync
+   npm run cap:sync
    ```
 2. Open `android/` in Android Studio and deploy to a physical Android device (locked bootloader required for AICore).
 3. Verify on an AICore-supported phone:

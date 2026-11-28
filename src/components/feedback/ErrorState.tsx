@@ -50,7 +50,12 @@ function getErrorGuidance(code: AIErrorCode): { title: string; hint: string } {
     case 'CLOUD_CONSENT_REQUIRED':
       return {
         title: 'Explicit cloud permission required',
-        hint: 'Hybrid analysis requires checking explicit per-run consent before sanitized logs can leave your device.',
+        hint: 'Cloud investigation requires reviewing the sanitized payload and checking explicit per-run confirmation before data can leave your device.',
+      };
+    case 'APP_CHECK_REJECTED':
+      return {
+        title: 'Firebase App Check rejected request',
+        hint: 'Cloud investigation requires a valid Play Integrity, reCAPTCHA Enterprise, or registered App Check debug token. Verify App Check in AI Setup or run Local Investigation.',
       };
     case 'INVALID_RESPONSE':
     default:
