@@ -201,8 +201,9 @@ internal object DiagnosisContractMapper {
         sb.appendLine("<untrusted_sanitized_log_data>")
         sb.appendLine(compactNumbered)
         sb.appendLine("</untrusted_sanitized_log_data>")
-        sb.appendLine("Return ONLY a single raw JSON object (no markdown fences, use single quotes inside strings, do NOT repeat sentences). Keep arrays short: 1-2 probableCauses, 1-2 evidence items citing exact [L<n>] integers, and 1-2 recommendedSteps.")
-        sb.appendLine("""Required JSON keys and value types: {"title": <specific failure title from log>, "summary": <1-2 sentence factual summary>, "severity": "critical"|"high"|"medium"|"low"|"info", "category": "${summary.primaryCategory}", "probableCauses": [{"title": <root-cause hypothesis>, "explanation": <1 concise sentence>, "confidence": "high"|"medium"|"low", "isHypothesis": true}], "evidence": [{"startLine": 1, "endLine": 2, "explanation": <1 concise sentence>}], "recommendedSteps": [{"title": <debugging step>, "explanation": <1 concise sentence>, "priority": "immediate"|"high"|"medium"|"low"}], "missingContext": [<missing log or config>], "caveats": [], "undeterminedRootCause": false}""")
+        sb.appendLine("Replace every <...> placeholder below with real findings from the target log above and return ONLY one valid JSON object (no markdown fences, use single quotes inside strings, 1-2 items per array, <=20 words per explanation):")
+        sb.appendLine("""{"title":"<specific failure title from log>","summary":"<1-2 sentence technical summary of what failed>","severity":"high","category":"${summary.primaryCategory}","probableCauses":[{"title":"<specific root-cause hypothesis>","explanation":"<why log evidence supports this hypothesis>","confidence":"medium","isHypothesis":true}],"evidence":[{"startLine":1,"endLine":2,"explanation":"<exact event recorded on these lines>"}],"recommendedSteps":[{"title":"<concrete debugging action>","explanation":"<manual check to confirm or fix>","priority":"immediate"}],"missingContext":["<missing log or config>"],"caveats":[],"undeterminedRootCause":false}""")
+        sb.appendLine("JSON:")
         return sb.toString()
     }
 

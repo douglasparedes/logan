@@ -379,8 +379,8 @@ internal class MediaPipeLocalLlm(private val context: Context) {
         val output = try {
             try {
                 val sessionOpts = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                    .setTopK(20)
-                    .setTemperature(0.35f)
+                    .setTopK(15)
+                    .setTemperature(0.2f)
                     .setRandomSeed(42)
                     .build()
                 LlmInferenceSession.createFromOptions(engine, sessionOpts).use { session ->
