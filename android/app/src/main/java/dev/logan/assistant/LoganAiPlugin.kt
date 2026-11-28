@@ -15,8 +15,10 @@ import dev.logan.assistant.ai.LoganAiEngine
 import dev.logan.assistant.ai.NativeAiException
 import dev.logan.assistant.ai.PreprocessingSummary
 import dev.logan.assistant.storage.EncryptedLoganStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -30,6 +32,9 @@ class LoganAiPlugin : Plugin() {
     private lateinit var encryptedStore: EncryptedLoganStore
     private val pluginScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    @Volatile
+    private var activeAnalysisJob: Job? = null
+
     override fun load() {
         super.load()
         aiEngine = LoganAiEngine(context.applicationContext)
@@ -37,6 +42,10 @@ class LoganAiPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        activeAnalysisJob?.cancel()
+        if (::aiEngine.isInitialized) {
+            aiEngine.close()
+        }
         pluginScope.cancel()
         super.handleOnDestroy()
     }
@@ -50,6 +59,24 @@ class LoganAiPlugin : Plugin() {
                 rejectFromThrowable(call, t)
             }
         }
+    }
+
+    @PluginMethod
+    fun refreshRemoteConfig(call: PluginCall) {
+        pluginScope.launch {
+            try {
+                call.resolve(aiEngine.refreshRemoteConfig())
+            } catch (t: Throwable) {
+                rejectFromThrowable(call, t)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun cancelAnalysis(call: PluginCall) {
+        activeAnalysisJob?.cancel()
+        activeAnalysisJob = null
+        call.resolve()
     }
 
     @PluginMethod
@@ -72,10 +99,10 @@ class LoganAiPlugin : Plugin() {
 
     @PluginMethod
     fun downloadLocalModel(call: PluginCall) {
-        val url = call.getString("url")
+        val hfToken = call.getString("hfToken")
         pluginScope.launch {
             try {
-                val status = aiEngine.downloadLocalMediaPipeModel(url) { percent, downloadedMb, totalMb, state ->
+                val status = aiEngine.downloadLocalMediaPipeModel(hfToken) { percent, downloadedMb, totalMb, state ->
                     val event = JSObject().apply {
                         put("percent", percent)
                         put("downloadedMb", downloadedMb)
@@ -133,6 +160,20 @@ class LoganAiPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun setSystemBarsTheme(call: PluginCall) {
+        val isDark = call.getBoolean("dark", true) ?: true
+        val hostActivity = activity
+        if (hostActivity is MainActivity) {
+            hostActivity.runOnUiThread {
+                hostActivity.applySystemBarsTheme(isDark)
+                call.resolve()
+            }
+        } else {
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
     fun warmUp(call: PluginCall) {
         pluginScope.launch {
             try {
@@ -171,6 +212,29 @@ class LoganAiPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun openExternalUrl(call: PluginCall) {
+        val rawUrl = call.getString("url")?.trim()
+        if (rawUrl.isNullOrEmpty()) {
+            call.reject("Missing URL.", "INVALID_RESPONSE")
+            return
+        }
+        val parsed = Uri.parse(rawUrl)
+        if (!parsed.scheme.equals("https", ignoreCase = true)) {
+            call.reject("Only HTTPS URLs can be opened externally.", "INVALID_RESPONSE")
+            return
+        }
+        try {
+            val browserIntent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(browserIntent)
+            call.resolve()
+        } catch (t: Throwable) {
+            call.reject(t.localizedMessage ?: "Unable to open browser.", "INVALID_RESPONSE")
+        }
+    }
+
+    @PluginMethod
     fun analyze(call: PluginCall) {
         val sanitizedLog = call.getString("sanitizedLog")
         if (sanitizedLog.isNullOrBlank()) {
@@ -178,6 +242,7 @@ class LoganAiPlugin : Plugin() {
             return
         }
 
+        val windowedLog = call.getString("windowedLog")
         val mode = call.getString("mode") ?: "LOCAL_ONLY"
         val userQuestion = call.getString("userQuestion")
         val explicitCloudConsent = call.getBoolean("explicitCloudConsent") == true
@@ -198,20 +263,25 @@ class LoganAiPlugin : Plugin() {
             exceptions = exceptionsList
         )
 
-        pluginScope.launch {
+        activeAnalysisJob?.cancel()
+        val job = pluginScope.launch {
             try {
                 val result = aiEngine.analyze(
                     sanitizedLog = sanitizedLog,
+                    windowedLog = windowedLog,
                     mode = mode,
                     userQuestion = userQuestion,
                     preprocessingSummary = summary,
                     explicitCloudConsent = explicitCloudConsent
                 )
                 call.resolve(result)
+            } catch (_: CancellationException) {
+                call.reject("Analysis was cancelled by the user.", "ABORTED")
             } catch (t: Throwable) {
                 rejectFromThrowable(call, t)
             }
         }
+        activeAnalysisJob = job
     }
 
     // Encrypted SQLCipher persistence methods

@@ -1,4 +1,5 @@
 import type { AnalysisResult, SavedAnalysis } from '../domain/types';
+import { formatInferenceSource } from '../../components/ui/SeverityLabel';
 
 export function formatDiagnosisAsMarkdown(params: {
   title: string;
@@ -8,16 +9,23 @@ export function formatDiagnosisAsMarkdown(params: {
 }): string {
   const { title, sanitizedLog, result, createdAt } = params;
   const { diagnosis } = result;
+  const sourceLabel = formatInferenceSource(
+    result.inferenceSource,
+    result.localEngine,
+    result.modelName
+  );
+
   const lines: string[] = [
     `# ${title}`,
     '',
     `- **Severity:** ${diagnosis.severity}`,
     `- **Category:** ${diagnosis.category}`,
-    `- **Inference Source:** ${result.inferenceSource}`,
+    `- **Inference Source:** ${sourceLabel} (${result.inferenceSource})`,
     `- **Mode:** ${result.modeUsed}`,
-    `- **Model:** ${result.modelName || 'N/A'}`,
+    `- **Model:** ${result.modelName || 'logan-deterministic-rules-v1'}`,
     `- **Elapsed:** ${result.elapsedMs} ms`,
     `- **Timestamp:** ${createdAt || new Date().toISOString()}`,
+    ...(result.isSampleData ? ['- **Notice:** Sample diagnostic data'] : []),
     '',
     '## Executive Summary',
     diagnosis.summary,
@@ -25,7 +33,7 @@ export function formatDiagnosisAsMarkdown(params: {
     '## Probable Root Causes',
     ...diagnosis.probableCauses.map(
       (c, i) =>
-        `${i + 1}. **${c.title}** (confidence: ${c.confidence}${c.isHypothesis ? ', hypothesis' : ''})\n   ${c.explanation}`
+        `${i + 1}. **${c.title}** (${c.isHypothesis ? 'Hypothesis' : 'Confirmed observation'} · confidence: ${c.confidence})\n   ${c.explanation}`
     ),
     '',
     '## Supporting Evidence (Sanitized)',
@@ -71,9 +79,11 @@ export function buildSanitizedExportPayload(params: {
       createdAt: params.createdAt || new Date().toISOString(),
       title: params.title,
       inferenceSource: params.result.inferenceSource,
+      localEngine: params.result.localEngine ?? null,
       modeUsed: params.result.modeUsed,
       modelName: params.result.modelName,
       elapsedMs: params.result.elapsedMs,
+      isSampleData: params.result.isSampleData,
       diagnosis: params.result.diagnosis,
       sanitizedLog: params.sanitizedLog,
     },
@@ -89,6 +99,7 @@ export function buildAllSanitizedHistoryExport(analyses: SavedAnalysis[]): strin
     severity: a.severity,
     category: a.category,
     inferenceSource: a.inferenceSource,
+    localEngine: a.localEngine ?? null,
     modelName: a.modelName,
     elapsedMs: a.elapsedMs,
     redactionCount: a.redactionCount,

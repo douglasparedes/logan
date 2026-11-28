@@ -1,24 +1,35 @@
 import { useState } from 'react';
-import { Download, Trash2, RefreshCw, Plus, X } from 'lucide-react';
+import { Cloud, Download, LogIn, LogOut, Plus, RefreshCw, ShieldCheck, Trash2, UserCheck, X } from 'lucide-react';
 import {
+  DEFAULT_REMOTE_AI_CONFIG,
   InferenceMode,
   RuntimeAvailabilityStatus,
   type AppSettings,
+  type FirebaseEcosystemStatus,
   type RuntimeStatus,
   type ThemePreference,
 } from '../../core/domain/types';
 import type { StorageStats } from '../../core/interfaces/storage';
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { Input } from '../../components/ui/Input';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
+import { Select } from '../../components/ui/Select';
 
 interface SettingsScreenProps {
   settings: AppSettings;
   runtimeStatus: RuntimeStatus | null;
+  firebaseStatus: FirebaseEcosystemStatus;
   downloadProgress: number | null;
   storageStats: StorageStats | null;
   onUpdateSettings: (next: AppSettings) => void;
   onRefreshRuntime: () => Promise<void> | void;
+  onRefreshRemoteConfig: () => Promise<void> | void;
+  onSignInAnonymous: () => Promise<void> | void;
+  onSignInGoogle: () => Promise<void> | void;
+  onSignOutFirebase: () => Promise<void> | void;
+  onPullCloudHistory: () => Promise<void> | void;
   onDownloadModel: () => Promise<void> | void;
   onWarmUpModel: () => Promise<void> | void;
   onOpenAiSetup: () => void;
@@ -27,31 +38,39 @@ interface SettingsScreenProps {
   onDeleteAllLocalData: () => void;
 }
 
-function formatAvailabilityLabel(availability?: RuntimeAvailabilityStatus): string {
+function formatNanoAvailability(availability?: RuntimeAvailabilityStatus): string {
   if (!availability) return 'Checking...';
   switch (availability) {
     case RuntimeAvailabilityStatus.AVAILABLE:
-      return 'Ready on device';
+      return 'Gemini Nano available';
     case RuntimeAvailabilityStatus.DOWNLOAD_REQUIRED:
-      return 'Download available';
+      return 'Model download required';
     case RuntimeAvailabilityStatus.DOWNLOADING:
-      return 'Downloading';
-    case RuntimeAvailabilityStatus.DETERMINISTIC_ONLY:
-      return 'Deterministic local';
+      return 'Model downloading';
+    case RuntimeAvailabilityStatus.FALLBACK_MODEL_READY:
+    case RuntimeAvailabilityStatus.FALLBACK_MODEL_DOWNLOADING:
     case RuntimeAvailabilityStatus.UNSUPPORTED_DEVICE:
-      return 'Unsupported device';
+      return 'Device not supported for Nano';
     case RuntimeAvailabilityStatus.TEMPORARILY_UNAVAILABLE:
       return 'Temporarily unavailable';
+    case RuntimeAvailabilityStatus.DETERMINISTIC_ONLY:
+      return 'Deterministic local';
   }
 }
 
 export function SettingsScreen({
   settings,
   runtimeStatus,
+  firebaseStatus,
   downloadProgress,
   storageStats,
   onUpdateSettings,
   onRefreshRuntime,
+  onRefreshRemoteConfig,
+  onSignInAnonymous,
+  onSignInGoogle,
+  onSignOutFirebase,
+  onPullCloudHistory,
   onDownloadModel,
   onWarmUpModel,
   onOpenAiSetup,
@@ -65,8 +84,11 @@ export function SettingsScreen({
   const [newPatternRegex, setNewPatternRegex] = useState('');
   const [patternError, setPatternError] = useState<string | null>(null);
   const [isRefreshingRuntime, setIsRefreshingRuntime] = useState(false);
+  const [isRefreshingRemote, setIsRefreshingRemote] = useState(false);
   const [isDownloadingModel, setIsDownloadingModel] = useState(false);
   const [isWarmingUpModel, setIsWarmingUpModel] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [isAuthBusy, setIsAuthBusy] = useState(false);
 
   const handleAddCustomPattern = () => {
     setPatternError(null);
@@ -115,6 +137,15 @@ export function SettingsScreen({
     }
   };
 
+  const handleRefreshRemoteClick = async () => {
+    setIsRefreshingRemote(true);
+    try {
+      await onRefreshRemoteConfig();
+    } finally {
+      setIsRefreshingRemote(false);
+    }
+  };
+
   const handleDownloadClick = async () => {
     setIsDownloadingModel(true);
     try {
@@ -133,26 +164,47 @@ export function SettingsScreen({
     }
   };
 
+  const handlePullCloudClick = async () => {
+    setIsSyncingCloud(true);
+    try {
+      await onPullCloudHistory();
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  };
+
+  const handleAuthAction = async (fn: () => Promise<void> | void) => {
+    setIsAuthBusy(true);
+    try {
+      await fn();
+    } finally {
+      setIsAuthBusy(false);
+    }
+  };
+
   const canDownloadModel =
     runtimeStatus?.availability === RuntimeAvailabilityStatus.DOWNLOAD_REQUIRED;
   const canWarmUp =
-    runtimeStatus?.availability === RuntimeAvailabilityStatus.AVAILABLE;
+    runtimeStatus?.availability === RuntimeAvailabilityStatus.AVAILABLE ||
+    runtimeStatus?.availability === RuntimeAvailabilityStatus.FALLBACK_MODEL_READY;
   const hasSavedAnalyses = (storageStats?.analysisCount ?? 0) > 0;
+  const activeCloudModel =
+    runtimeStatus?.remoteModelName ||
+    firebaseStatus.remoteConfig.cloudModelName ||
+    DEFAULT_REMOTE_AI_CONFIG.cloudModelName;
 
   return (
     <div className="space-y-10">
       <div className="space-y-1">
-        <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.02em]">
-          Settings & privacy
-        </h1>
+        <h1 className="font-display text-xl sm:text-2xl font-semibold">Settings &amp; privacy</h1>
         <p className="text-sm text-[var(--text-secondary)]">
-          Manage appearance, local AI runtime, redaction patterns, and device storage.
+          Manage theme, local AI models, redaction privacy boundaries, and local storage.
         </p>
       </div>
 
-      {/* General */}
+      {/* 1. General */}
       <section aria-labelledby="settings-general" className="space-y-3">
-        <h2 id="settings-general" className="text-sm font-medium text-[var(--text-primary)]">
+        <h2 id="settings-general" className="text-sm font-semibold text-[var(--text-primary)]">
           General
         </h2>
         <div className="border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
@@ -160,7 +212,7 @@ export function SettingsScreen({
             <div>
               <div className="text-[13px] font-medium text-[var(--text-primary)]">Theme</div>
               <div className="text-xs text-[var(--text-secondary)]">
-                Choose System, Dark graphite, or Light neutral theme.
+                Choose System, Dark graphite, or Light neutral appearance.
               </div>
             </div>
             <SegmentedControl<ThemePreference>
@@ -178,99 +230,201 @@ export function SettingsScreen({
 
           <div className="py-3.5 flex items-center justify-between gap-4">
             <div>
-              <div className="text-[13px] font-medium text-[var(--text-primary)]">logan</div>
+              <div className="text-[13px] font-medium text-[var(--text-primary)]">About logan</div>
               <div className="text-xs text-[var(--text-secondary)]">
                 Privacy-first AI debugging assistant · Debug smarter. Leak less.
               </div>
             </div>
-            <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">v1.0.0</span>
+            <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">v1.1.0</span>
           </div>
         </div>
       </section>
 
-      {/* AI and model */}
+      {/* 2. AI and Model */}
       <section aria-labelledby="settings-ai" className="space-y-3">
-        <h2 id="settings-ai" className="text-sm font-medium text-[var(--text-primary)]">
+        <h2 id="settings-ai" className="text-sm font-semibold text-[var(--text-primary)]">
           AI and model
         </h2>
-        <div className="border-y border-[var(--border-subtle)] py-4 space-y-3.5">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[13px] font-medium text-[var(--text-primary)]">
-                Gemini Nano status
-              </span>
-              <span className="text-xs font-medium text-[var(--text-muted)]">
-                {formatAvailabilityLabel(runtimeStatus?.availability)}
-              </span>
-            </div>
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              {runtimeStatus?.statusMessage || 'Inspecting local device runtime...'}
-            </p>
-            {runtimeStatus?.modelName && (
-              <p className="text-xs font-mono text-[var(--text-muted)]">
-                Model: {runtimeStatus.modelName} {runtimeStatus.modelVersion ? `(${runtimeStatus.modelVersion})` : ''}
+        <div className="border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+          <div className="py-4 space-y-3.5">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                  Gemini Nano availability
+                </span>
+                <Badge
+                  tone={
+                    runtimeStatus?.availability === RuntimeAvailabilityStatus.AVAILABLE
+                      ? 'accent'
+                      : 'neutral'
+                  }
+                >
+                  {formatNanoAvailability(runtimeStatus?.availability)}
+                </Badge>
+              </div>
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                {runtimeStatus?.statusMessage || 'Inspecting local device runtime...'}
               </p>
-            )}
+              {runtimeStatus?.modelName && (
+                <p className="text-xs font-mono text-[var(--text-muted)]">
+                  Active local engine: {runtimeStatus.localEngine || 'DETERMINISTIC_RULES'} ·{' '}
+                  {runtimeStatus.modelName}
+                  {runtimeStatus.modelVersion ? ` (${runtimeStatus.modelVersion})` : ''}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" size="sm" onClick={onOpenAiSetup}>
+                AI runtime options
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={isRefreshingRuntime}
+                onClick={handleRefreshClick}
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isRefreshingRuntime ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{isRefreshingRuntime ? 'Checking...' : 'Retry model initialization'}</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!canDownloadModel || isDownloadingModel}
+                onClick={handleDownloadClick}
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {isDownloadingModel
+                    ? `Downloading${downloadProgress !== null ? ` (${downloadProgress}%)` : '...'}`
+                    : 'Download model'}
+                </span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!canWarmUp || isWarmingUpModel}
+                onClick={handleWarmUpClick}
+              >
+                {isWarmingUpModel ? 'Warming up...' : 'Warm up model'}
+              </Button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={onOpenAiSetup}
-            >
-              {settings.geminiApiKey?.trim() ? 'Manage AI Setup & API Key' : 'Set up AI / Gemini API Key'}
-            </Button>
+          {/* Remote Config dynamic parameters */}
+          <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                Firebase Remote Config
+              </div>
+              <div className="text-xs text-[var(--text-secondary)]">
+                Cloud model: <span className="font-mono">{activeCloudModel}</span> · temp{' '}
+                <span className="font-mono">{firebaseStatus.remoteConfig.temperature}</span> · source:{' '}
+                <span className="font-mono">{firebaseStatus.remoteConfig.source}</span>
+              </div>
+            </div>
             <Button
               variant="secondary"
               size="sm"
-              disabled={isRefreshingRuntime}
-              onClick={handleRefreshClick}
+              disabled={isRefreshingRemote}
+              onClick={handleRefreshRemoteClick}
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 ${isRefreshingRuntime ? 'animate-spin' : ''}`}
+                className={`w-3.5 h-3.5 ${isRefreshingRemote ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <span>{isRefreshingRuntime ? 'Checking...' : 'Retry check'}</span>
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={!canDownloadModel || isDownloadingModel}
-              onClick={handleDownloadClick}
-            >
-              {isDownloadingModel
-                ? `Downloading${downloadProgress !== null ? ` (${downloadProgress}%)` : '...'}`
-                : 'Download model'}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={!canWarmUp || isWarmingUpModel}
-              onClick={handleWarmUpClick}
-            >
-              {isWarmingUpModel ? 'Warming up...' : 'Warm up model'}
+              <span>{isRefreshingRemote ? 'Syncing...' : 'Fetch Remote Config'}</span>
             </Button>
           </div>
-          {settings.geminiApiKey?.trim() && (
-            <p className="text-xs text-[#0e7c66] dark:text-[#259d84]">
-              Gemini API key configured for sanitized cloud analysis (gemini-2.5-flash).
-            </p>
+
+          {/* Optional Firebase Authentication for Sanitized Sync */}
+          {firebaseStatus.configured && (
+            <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)]">
+                  <UserCheck
+                    className="w-3.5 h-3.5 text-[#0e7c66] dark:text-[#259d84]"
+                    aria-hidden="true"
+                  />
+                  <span>Optional Firebase Sync Session</span>
+                </div>
+                <div className="text-xs text-[var(--text-secondary)]">
+                  {firebaseStatus.authUser ? (
+                    firebaseStatus.authUser.isAnonymous ? (
+                      <>
+                        Anonymous session · UID{' '}
+                        <span className="font-mono">{firebaseStatus.authUser.uid.slice(0, 10)}…</span>
+                      </>
+                    ) : (
+                      <>
+                        Signed in as{' '}
+                        <span className="font-medium text-[var(--text-primary)]">
+                          {firebaseStatus.authUser.email || firebaseStatus.authUser.displayName}
+                        </span>
+                      </>
+                    )
+                  ) : (
+                    'Not signed in (no account is required to use logan).'
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {!firebaseStatus.authUser && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={isAuthBusy}
+                    onClick={() => handleAuthAction(onSignInAnonymous)}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Anonymous Auth</span>
+                  </Button>
+                )}
+                {(!firebaseStatus.authUser || firebaseStatus.authUser.isAnonymous) && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={isAuthBusy}
+                    onClick={() => handleAuthAction(onSignInGoogle)}
+                  >
+                    <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Google Sign-In</span>
+                  </Button>
+                )}
+                {firebaseStatus.authUser && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={isAuthBusy}
+                    onClick={() => handleAuthAction(onSignOutFirebase)}
+                  >
+                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Sign out</span>
+                  </Button>
+                )}
+              </div>
+            </div>
           )}
         </div>
       </section>
 
-      {/* Privacy & custom redaction */}
+      {/* 3. Privacy */}
       <section aria-labelledby="settings-privacy" className="space-y-3">
-        <h2 id="settings-privacy" className="text-sm font-medium text-[var(--text-primary)]">
+        <h2 id="settings-privacy" className="text-sm font-semibold text-[var(--text-primary)]">
           Privacy
         </h2>
         <div className="border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
           <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <div className="text-[13px] font-medium text-[var(--text-primary)]">Default inference mode</div>
+              <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                Default inference mode
+              </div>
               <div className="text-xs text-[var(--text-secondary)]">
-                Local only keeps all log data on this device.
+                Local only keeps all log data strictly on this device.
               </div>
             </div>
             <SegmentedControl<InferenceMode>
@@ -290,10 +444,10 @@ export function SettingsScreen({
           <label className="py-3.5 min-h-[52px] flex items-start justify-between gap-4 cursor-pointer">
             <div className="space-y-0.5">
               <div className="text-[13px] font-medium text-[var(--text-primary)]">
-                Allow cloud fallback permission prompt
+                Cloud fallback permission
               </div>
               <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Even when enabled, logan still requires explicit confirmation per hybrid run and sends only sanitized text.
+                Allows selecting Hybrid mode. Even when enabled, logan still requires explicit per-run confirmation and automatically re-masks any detected secrets.
               </div>
             </div>
             <input
@@ -303,7 +457,7 @@ export function SettingsScreen({
               onChange={(e) =>
                 onUpdateSettings({ ...settings, cloudFallbackPermitted: e.target.checked })
               }
-              className="mt-0.5 w-5 h-5 sm:w-4 sm:h-4 accent-[#0e7c66] dark:accent-[#259d84] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e7c66] dark:focus-visible:ring-[#259d84] cursor-pointer shrink-0"
+              className="mt-0.5 w-5 h-5 sm:w-4 sm:h-4 accent-[#0e7c66] dark:accent-[#259d84] cursor-pointer shrink-0"
             />
           </label>
 
@@ -313,7 +467,7 @@ export function SettingsScreen({
                 Store original unredacted log locally when saving
               </div>
               <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Off by default. On Android, stored originals are protected with SQLCipher + Android Keystore.
+                Off by default. On Android, stored originals are encrypted via SQLCipher + Android Keystore and never leave this device.
               </div>
             </div>
             <input
@@ -323,17 +477,56 @@ export function SettingsScreen({
               onChange={(e) =>
                 onUpdateSettings({ ...settings, saveOriginalLogsLocally: e.target.checked })
               }
-              className="mt-0.5 w-5 h-5 sm:w-4 sm:h-4 accent-[#0e7c66] dark:accent-[#259d84] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e7c66] dark:focus-visible:ring-[#259d84] cursor-pointer shrink-0"
+              className="mt-0.5 w-5 h-5 sm:w-4 sm:h-4 accent-[#0e7c66] dark:accent-[#259d84] cursor-pointer shrink-0"
             />
           </label>
 
+          <div className="py-3.5 space-y-2.5">
+            <label className="min-h-[44px] flex items-start justify-between gap-4 cursor-pointer">
+              <div className="space-y-0.5">
+                <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                  Optional sanitized report sync (Cloud Firestore)
+                </div>
+                <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  Off by default. Syncs strictly sanitized reports; raw logs, redaction mappings, and keys are blocked locally and by <span className="font-mono">firestore.rules</span>.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Sync sanitized reports to Cloud Firestore"
+                checked={Boolean(settings.cloudSyncEnabled)}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, cloudSyncEnabled: e.target.checked })
+                }
+                className="mt-0.5 w-5 h-5 sm:w-4 sm:h-4 accent-[#0e7c66] dark:accent-[#259d84] cursor-pointer shrink-0"
+              />
+            </label>
+
+            {firebaseStatus.configured && settings.cloudSyncEnabled && (
+              <div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={isSyncingCloud}
+                  onClick={handlePullCloudClick}
+                >
+                  <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {isSyncingCloud ? 'Syncing...' : 'Pull sanitized reports from Firestore'}
+                  </span>
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {/* Custom redaction patterns */}
           <div className="py-4 space-y-3">
             <div className="space-y-0.5">
               <div className="text-[13px] font-medium text-[var(--text-primary)]">
                 Custom local redaction patterns
               </div>
               <div className="text-xs text-[var(--text-secondary)]">
-                Add organization-specific regex patterns (e.g., internal tenant IDs) to flag during local scans.
+                Add organization-specific regular expressions (e.g., internal tenant IDs) to flag during local scans.
               </div>
             </div>
 
@@ -353,7 +546,7 @@ export function SettingsScreen({
                       type="button"
                       onClick={() => handleRemoveCustomPattern(pat.id)}
                       aria-label={`Remove pattern ${pat.label}`}
-                      className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center rounded p-1 text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e7c66] dark:focus-visible:ring-[#259d84] cursor-pointer shrink-0"
+                      className="min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] inline-flex items-center justify-center rounded text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 cursor-pointer shrink-0"
                     >
                       <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
                     </button>
@@ -363,27 +556,30 @@ export function SettingsScreen({
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-              <input
-                type="text"
-                enterKeyHint="next"
-                aria-label="Custom pattern label"
-                value={newPatternLabel}
-                onChange={(e) => setNewPatternLabel(e.target.value)}
-                placeholder="Label (e.g. Tenant ID)"
-                className="sm:col-span-4 min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-base sm:text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#0e7c66] dark:focus:border-[#259d84]"
-              />
-              <input
-                type="text"
-                enterKeyHint="done"
-                aria-label="Custom pattern regex"
-                value={newPatternRegex}
-                onChange={(e) => setNewPatternRegex(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleAddCustomPattern();
-                }}
-                placeholder="Regex (e.g. TN-\d{6})"
-                className="sm:col-span-6 min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-base sm:text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#0e7c66] dark:focus:border-[#259d84]"
-              />
+              <div className="sm:col-span-4">
+                <Input
+                  type="text"
+                  enterKeyHint="next"
+                  aria-label="Custom pattern label"
+                  value={newPatternLabel}
+                  onChange={(e) => setNewPatternLabel(e.target.value)}
+                  placeholder="Label (e.g. Tenant ID)"
+                />
+              </div>
+              <div className="sm:col-span-6">
+                <Input
+                  type="text"
+                  mono
+                  enterKeyHint="done"
+                  aria-label="Custom pattern regex"
+                  value={newPatternRegex}
+                  onChange={(e) => setNewPatternRegex(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddCustomPattern();
+                  }}
+                  placeholder="Regex (e.g. TN-\d{6})"
+                />
+              </div>
               <Button
                 variant="secondary"
                 size="sm"
@@ -402,26 +598,28 @@ export function SettingsScreen({
           </div>
 
           <div className="py-3.5 space-y-1.5 text-xs text-[var(--text-secondary)] leading-relaxed">
-            <div className="font-medium text-[var(--text-primary)]">Data boundary summary</div>
+            <div className="font-medium text-[var(--text-primary)]">
+              What stays local vs. what may leave this device
+            </div>
             <p>
-              Processed strictly locally: raw logs, line parsing, secret detection, redaction mappings, and saved history.
+              <strong>Processed strictly locally:</strong> Raw logs, line parsing, secret detection, original-to-placeholder mappings, on-device AICore Gemini Nano / Gemma 3 inference, and encrypted SQLCipher / IndexedDB persistence.
             </p>
             <p>
-              May leave device only with explicit permission in Hybrid mode: sanitized log text and your optional diagnostic question (with App Check verification on Android).
+              <strong>May leave only with explicit permission:</strong> Sanitized log text (with all detected secrets replaced by placeholders) when you explicitly confirm a Hybrid analysis request.
             </p>
           </div>
         </div>
       </section>
 
-      {/* Storage */}
+      {/* 4. Storage */}
       <section aria-labelledby="settings-storage" className="space-y-3">
-        <h2 id="settings-storage" className="text-sm font-medium text-[var(--text-primary)]">
+        <h2 id="settings-storage" className="text-sm font-semibold text-[var(--text-primary)]">
           Storage
         </h2>
         <div className="border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
           <div className="py-3.5 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
             <div>
-              <div className="text-[var(--text-muted)]">Local engine</div>
+              <div className="text-[var(--text-muted)]">Local database</div>
               <div className="mt-0.5 font-medium text-[var(--text-primary)]">
                 {storageStats?.engine || 'IndexedDB'}
               </div>
@@ -439,7 +637,7 @@ export function SettingsScreen({
               </div>
             </div>
             <div>
-              <div className="text-[var(--text-muted)]">Estimated usage</div>
+              <div className="text-[var(--text-muted)]">Storage usage</div>
               <div className="mt-0.5 font-mono text-[var(--text-primary)] tabular-nums">
                 {storageStats ? `${(storageStats.estimatedBytes / 1024).toFixed(1)} KB` : '0.0 KB'}
               </div>
@@ -448,14 +646,17 @@ export function SettingsScreen({
 
           <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <label htmlFor="retention-select" className="text-[13px] font-medium text-[var(--text-primary)]">
-                History retention
+              <label
+                htmlFor="retention-select"
+                className="text-[13px] font-medium text-[var(--text-primary)]"
+              >
+                Retention preference
               </label>
               <div className="text-xs text-[var(--text-secondary)]">
                 Automatically prune saved analyses older than the selected window.
               </div>
             </div>
-            <select
+            <Select
               id="retention-select"
               value={settings.retentionDays}
               onChange={(e) =>
@@ -464,13 +665,13 @@ export function SettingsScreen({
                   retentionDays: Number(e.target.value) as AppSettings['retentionDays'],
                 })
               }
-              className="w-full sm:w-auto min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-base sm:text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#0e7c66] dark:focus:border-[#259d84] transition-colors"
+              className="w-full sm:w-auto"
             >
               <option value={7}>7 days</option>
               <option value={30}>30 days</option>
               <option value={90}>90 days</option>
               <option value={0}>Keep indefinitely</option>
-            </select>
+            </Select>
           </div>
 
           <div className="py-3.5 flex flex-wrap items-center gap-2">
@@ -481,7 +682,7 @@ export function SettingsScreen({
               onClick={onExportAllData}
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Export sanitized data</span>
+              <span>Export data</span>
             </Button>
             <Button
               variant="secondary"

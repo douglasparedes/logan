@@ -1,8 +1,33 @@
+# Dependencies & build outputs
 node_modules/
 build/
 dist/
 coverage/
-.DS_Store
-*.log
+*.tsbuildinfo
+
+# Environment & secrets
 .env*
 !.env.example
+*.jks
+*.keystore
+
+# Logs & OS metadata
+*.log
+.DS_Store
+Thumbs.db
+
+# Firebase & Android local caches
+.firebase/
+android/.kotlin/
+android/local.properties
+
+# Hackathon demo video workspace (Remotion, ElevenLabs audio, footage & renders)
+demo-video/
+
+# AI agent skills, lockfiles & IDE artifacts (not part of the app)
+.agents/
+skills-lock.json
+.aistudio/
+.claude/
+.cursor/
+.gemini/

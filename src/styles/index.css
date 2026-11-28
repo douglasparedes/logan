@@ -1,29 +1,35 @@
+@import "@fontsource-variable/inter";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "@fontsource/jetbrains-mono/600.css";
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg-canvas: #fafafa;
+  --bg-canvas: #f7f8f9;
   --bg-surface: #ffffff;
-  --bg-elevated: #f2f4f6;
+  --bg-elevated: #eef0f3;
   --text-primary: #111315;
   --text-secondary: #4a525b;
-  --text-muted: #5f6770;
-  --border-subtle: #e4e7eb;
+  --text-muted: #68707a;
+  --border-subtle: #e2e6eb;
+  --border-strong: #cfd5dd;
   --accent-primary: #0e7c66;
   --accent-hover: #0a6654;
-  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", sans-serif;
+  --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .dark {
-  --bg-canvas: #0f1113;
-  --bg-surface: #15181b;
-  --bg-elevated: #1c2024;
-  --text-primary: #eceef0;
-  --text-secondary: #9ba4ae;
-  --text-muted: #828b96;
-  --border-subtle: #24282d;
+  --bg-canvas: #0f1114;
+  --bg-surface: #16191e;
+  --bg-elevated: #1e2329;
+  --text-primary: #eceef1;
+  --text-secondary: #9da6b0;
+  --text-muted: #78828d;
+  --border-subtle: #252b32;
+  --border-strong: #323a44;
   --accent-primary: #259d84;
   --accent-hover: #2cb195;
 }
@@ -31,6 +37,8 @@
 @layer base {
   html {
     font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.5;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     -webkit-tap-highlight-color: transparent;
@@ -40,6 +48,7 @@
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+    letter-spacing: -0.02em;
   }
 
   code, pre, kbd, samp, .font-mono {
@@ -65,6 +74,22 @@
   padding-right: env(safe-area-inset-right, 0px);
 }
 
+/* Restrained, clean surface container — used only where grouping adds clarity */
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.5rem;
+}
+
+/* Hide scrollbars on horizontal mobile chip strips while preserving scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 /* Subtle scrollbar for log and code containers */
 .log-scroll::-webkit-scrollbar {
   width: 6px;
@@ -76,12 +101,12 @@
 }
 
 .log-scroll::-webkit-scrollbar-thumb {
-  background: rgba(128, 136, 146, 0.22);
+  background: rgba(128, 136, 146, 0.24);
   border-radius: 3px;
 }
 
 .log-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 136, 146, 0.4);
+  background: rgba(128, 136, 146, 0.42);
 }
 
 @media (prefers-reduced-motion: reduce) {

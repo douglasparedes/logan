@@ -3,6 +3,7 @@ import type {
   AnalysisResult,
   AppSettings,
   RedactionRecord,
+  RemoteAiConfig,
   RuntimeStatus,
   SavedAnalysis,
 } from '../../core/domain/types';
@@ -10,11 +11,9 @@ import type { HistoryQuery, StorageStats } from '../../core/interfaces/storage';
 
 /**
  * Contract for the custom Kotlin Capacitor plugin (`LoganAiPlugin`)
- * wrapping Android AICore (Gemini Nano), Firebase AI Logic (hybrid/cloud),
- * and SQLCipher + Android Keystore local encrypted persistence.
- *
- * This interface is implemented natively in Kotlin on Android and bridged via
- * Capacitor `registerPlugin<LoganAiNativePlugin>('LoganAi')`.
+ * wrapping Android AICore (Gemini Nano via ML Kit GenAI & Firebase AI Logic),
+ * separate optional Gemma 3 1B IT (`int4`, GPU/CPU) MediaPipe fallback,
+ * App Check, Remote Config, and SQLCipher + Android Keystore local encrypted persistence.
  */
 export interface LocalModelDownloadProgress {
   percent: number;
@@ -26,13 +25,20 @@ export interface LocalModelDownloadProgress {
 export interface LoganAiNativePlugin {
   getRuntimeStatus(): Promise<RuntimeStatus>;
   downloadModel(): Promise<RuntimeStatus>;
-  downloadLocalModel?(payload?: { url?: string }): Promise<RuntimeStatus>;
+  downloadLocalModel?(payload?: { hfToken?: string }): Promise<RuntimeStatus>;
   importLocalModel?(): Promise<RuntimeStatus>;
   deleteLocalModel?(): Promise<RuntimeStatus>;
   warmUp(): Promise<{ warmedUp: boolean; latencyMs: number; message: string }>;
+  cancelAnalysis?(): Promise<void>;
+  refreshRemoteConfig?(): Promise<RemoteAiConfig>;
   openAiCorePlayStore?(): Promise<void>;
+  openExternalUrl?(payload: { url: string }): Promise<void>;
+  setSystemBarsTheme?(payload: { dark: boolean }): Promise<void>;
   analyze(payload: {
     sanitizedLog: string;
+    windowedLog?: string;
+    wasTruncated?: boolean;
+    includedLineCount?: number;
     mode: AnalysisRequest['mode'];
     userQuestion?: string;
     preprocessingSummary: {

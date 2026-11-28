@@ -1,60 +1,83 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, Eye, EyeOff, RotateCcw, Pencil, Check, X, ArrowLeft, ArrowRight } from 'lucide-react';
+import {
+  ShieldCheck,
+  AlertTriangle,
+  Eye,
+  EyeOff,
+  RotateCcw,
+  Pencil,
+  Check,
+  X,
+  ArrowLeft,
+  ArrowRight,
+  Plus,
+  CheckCircle2,
+} from 'lucide-react';
 import type { RedactionResult, SecretFinding } from '../../core/domain/types';
+import { Alert } from '../../components/feedback/Alert';
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { Input } from '../../components/ui/Input';
+import { LogViewer } from '../../components/ui/LogViewer';
+import { Tabs } from '../../components/ui/Tabs';
 
 interface RedactionReviewScreenProps {
   redactionResult: RedactionResult;
   onUpdateFinding: (findingId: string, patch: Partial<SecretFinding>) => void;
+  onAddManualRedaction: (targetValue: string) => number;
   onBackToLog: () => void;
   onContinueToDiagnosis: () => void;
 }
 
-interface LineSegment {
-  text: string;
-  isRedactedToken: boolean;
-}
-
-function splitHighlightedTokens(line: string, activeTokens: Set<string>): LineSegment[] {
-  if (activeTokens.size === 0) return [{ text: line, isRedactedToken: false }];
-  const escaped = Array.from(activeTokens)
-    .filter(Boolean)
-    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (escaped.length === 0) return [{ text: line, isRedactedToken: false }];
-
-  const regex = new RegExp(`(${escaped.join('|')})`, 'g');
-  const parts = line.split(regex);
-  return parts
-    .filter((p) => p.length > 0)
-    .map((part) => ({
-      text: part,
-      isRedactedToken: activeTokens.has(part),
-    }));
-}
+type MobileReviewTab = 'preview' | 'findings';
 
 export function RedactionReviewScreen({
   redactionResult,
   onUpdateFinding,
+  onAddManualRedaction,
   onBackToLog,
   onContinueToDiagnosis,
 }: RedactionReviewScreenProps) {
+  const { findings, sanitizedLog, activeRedactionCount, restoredCount } = redactionResult;
+  const falsePositiveCount = redactionResult.falsePositiveCount ?? 0;
+
+  const [mobileTab, setMobileTab] = useState<MobileReviewTab>(
+    findings.length > 0 ? 'findings' : 'preview'
+  );
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftPlaceholder, setDraftPlaceholder] = useState('');
-
-  const { findings, sanitizedLog, activeRedactionCount } = redactionResult;
+  const [manualText, setManualText] = useState('');
+  const [manualFeedback, setManualFeedback] = useState<string | null>(null);
 
   const activeTokens = useMemo(() => {
     const set = new Set<string>();
     for (const f of findings) {
-      if (f.isRedacted) {
-        set.add((f.customPlaceholder || f.placeholder).trim());
+      if (f.isRedacted && !f.isFalsePositive) {
+        const base = (f.customPlaceholder || f.placeholder).trim();
+        if (base) {
+          set.add(base);
+          if (base.endsWith(']')) {
+            set.add(`${base.slice(0, -1)}_CONT]`);
+          }
+        }
       }
     }
     return set;
   }, [findings]);
 
-  const sanitizedLines = useMemo(() => sanitizedLog.split('\n'), [sanitizedLog]);
+  const sanitizedLineCount = useMemo(
+    () => sanitizedLog.replace(/\r\n/g, '\n').split('\n').length,
+    [sanitizedLog]
+  );
+
+  const nonFalsePositiveFindings = useMemo(
+    () => findings.filter((f) => !f.isFalsePositive),
+    [findings]
+  );
+  const allActiveRedacted =
+    nonFalsePositiveFindings.length > 0 &&
+    nonFalsePositiveFindings.every((f) => f.isRedacted);
 
   const toggleReveal = (id: string) => {
     setRevealedIds((prev) => {
@@ -73,261 +96,324 @@ export function RedactionReviewScreen({
   const saveEdit = (findingId: string) => {
     const trimmed = draftPlaceholder.trim();
     if (trimmed) {
-      onUpdateFinding(findingId, { customPlaceholder: trimmed, isRedacted: true });
+      onUpdateFinding(findingId, {
+        customPlaceholder: trimmed,
+        isRedacted: true,
+        isFalsePositive: false,
+      });
     }
     setEditingId(null);
   };
 
+  const handleToggleAll = () => {
+    const shouldRedact = !allActiveRedacted;
+    for (const f of findings) {
+      if (!f.isFalsePositive && f.isRedacted !== shouldRedact) {
+        onUpdateFinding(f.id, { isRedacted: shouldRedact });
+      }
+    }
+  };
+
+  const handleManualSubmit = () => {
+    const trimmed = manualText.trim();
+    if (!trimmed) return;
+    const addedCount = onAddManualRedaction(trimmed);
+    if (addedCount > 0) {
+      setManualText('');
+      setManualFeedback(
+        `Masked ${addedCount} occurrence${addedCount === 1 ? '' : 's'} with local placeholder.`
+      );
+    } else {
+      setManualFeedback('Value not found or already covered by an active redaction.');
+    }
+  };
+
+  const findingsListContent = (
+    <div className="space-y-3">
+      {/* Manual Redaction Input for undetected values */}
+      <div className="surface-card p-3.5 space-y-2">
+        <label
+          htmlFor="manual-redaction-input"
+          className="block text-xs font-semibold text-[var(--text-primary)]"
+        >
+          Mask additional sensitive text manually
+        </label>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <Input
+            id="manual-redaction-input"
+            mono
+            value={manualText}
+            onChange={(e) => {
+              setManualText(e.target.value);
+              if (manualFeedback) setManualFeedback(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleManualSubmit();
+            }}
+            placeholder="Exact token, hostname, or customer ID to mask..."
+            className="flex-1"
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={!manualText.trim()}
+            onClick={handleManualSubmit}
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Mask text</span>
+          </Button>
+        </div>
+        {manualFeedback && (
+          <p role="status" className="text-xs text-[var(--text-secondary)]">
+            {manualFeedback}
+          </p>
+        )}
+      </div>
+
+      {findings.length > 1 && (
+        <div className="flex items-center justify-between px-0.5">
+          <span className="text-xs font-medium text-[var(--text-secondary)]">
+            Potential exposures ({findings.length})
+          </span>
+          <button
+            type="button"
+            onClick={handleToggleAll}
+            className="min-h-[34px] px-2.5 rounded text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:bg-[var(--bg-elevated)] cursor-pointer transition-colors"
+          >
+            {allActiveRedacted ? 'Restore all locally' : 'Redact all'}
+          </button>
+        </div>
+      )}
+
+      {findings.length === 0 ? (
+        <div className="surface-card p-4 text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+          Zero built-in patterns matched. Verify the sanitized log preview and use the manual mask box above if any proprietary identifier remains visible.
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {findings.map((finding) => {
+            const isRevealed = revealedIds.has(finding.id);
+            const isEditing = editingId === finding.id;
+            const isFp = Boolean(finding.isFalsePositive);
+            const activeReplacement = finding.customPlaceholder || finding.placeholder;
+
+            return (
+              <div key={finding.id} className="surface-card p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {finding.isManual ? 'Manual Redaction' : finding.category}
+                    </span>
+                    <span className="font-mono text-[var(--text-muted)] tabular-nums">
+                      L{finding.lineNumber}
+                    </span>
+                  </div>
+
+                  {isFp ? (
+                    <Badge tone="neutral">False positive</Badge>
+                  ) : finding.isRedacted ? (
+                    <Badge tone="accent">Redacted</Badge>
+                  ) : (
+                    <Badge tone="warning">Local restore only</Badge>
+                  )}
+                </div>
+
+                {isEditing ? (
+                  <div className="flex items-center gap-2">
+                    <label htmlFor={`edit-placeholder-${finding.id}`} className="sr-only">
+                      Custom placeholder
+                    </label>
+                    <Input
+                      id={`edit-placeholder-${finding.id}`}
+                      mono
+                      enterKeyHint="done"
+                      value={draftPlaceholder}
+                      onChange={(e) => setDraftPlaceholder(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') saveEdit(finding.id);
+                        if (e.key === 'Escape') setEditingId(null);
+                      }}
+                      className="flex-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => saveEdit(finding.id)}
+                      aria-label="Save placeholder"
+                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-md bg-[#0e7c66] text-white dark:bg-[#259d84] dark:text-[#0b0e0f] cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                      aria-label="Cancel edit"
+                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs space-y-1.5 border border-[var(--border-subtle)]">
+                    <div className="text-[var(--text-secondary)] break-all">
+                      <span className="text-[var(--text-muted)]">Sanitized: </span>
+                      <span
+                        className={
+                          finding.isRedacted && !isFp
+                            ? 'text-amber-700 dark:text-amber-300 font-medium'
+                            : 'line-through text-[var(--text-muted)]'
+                        }
+                      >
+                        {activeReplacement}
+                      </span>
+                    </div>
+                    {isRevealed && (
+                      <div className="text-[var(--text-primary)] break-all pt-1 border-t border-[var(--border-subtle)]">
+                        <span className="text-[var(--text-muted)]">Original: </span>
+                        {finding.originalValue}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {!isEditing && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleReveal(finding.id)}
+                      className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                    >
+                      {isRevealed ? (
+                        <>
+                          <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Hide</span>
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Inspect</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => startEdit(finding)}
+                      className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Edit</span>
+                    </button>
+
+                    {!isFp && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateFinding(finding.id, { isRedacted: !finding.isRedacted })
+                        }
+                        className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>{finding.isRedacted ? 'Restore locally' : 'Redact'}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateFinding(finding.id, {
+                          isFalsePositive: !isFp,
+                          isRedacted: isFp ? true : false,
+                        })
+                      }
+                      className={`min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded border text-xs font-medium cursor-pointer transition-colors ${
+                        isFp
+                          ? 'border-[#0e7c66]/35 text-[#0e7c66] dark:text-[#259d84] bg-[#0e7c66]/[0.06]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>{isFp ? 'Unmark false positive' : 'Not a secret'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
+  const previewContent = (
+    <section aria-labelledby="sanitized-preview-heading" className="space-y-2.5">
+      <div className="flex items-center justify-between">
+        <h2
+          id="sanitized-preview-heading"
+          className="text-xs sm:text-sm font-semibold text-[var(--text-primary)]"
+        >
+          Sanitized log preview
+        </h2>
+        <span className="text-xs text-[var(--text-muted)] tabular-nums">
+          {sanitizedLineCount.toLocaleString()} lines
+        </span>
+      </div>
+
+      <LogViewer
+        content={sanitizedLog}
+        highlightTokens={activeTokens}
+        maxHeightClass="max-h-[460px]"
+      />
+    </section>
+  );
+
   return (
-    <div className="space-y-7 sm:space-y-8">
+    <div className="space-y-5">
       <div className="space-y-1">
-        <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.02em]">
-          Review sensitive data
-        </h1>
-        <p className="text-sm text-[var(--text-secondary)]">
+        <h1 className="font-display text-xl sm:text-2xl font-semibold">Review sensitive data</h1>
+        <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
           {findings.length > 0
-            ? `${findings.length} potential exposure${findings.length === 1 ? '' : 's'} detected (${activeRedactionCount} redacted).`
-            : 'No potential secret patterns detected by local regex rules.'}
+            ? `${findings.length} potential exposure${findings.length === 1 ? '' : 's'} detected (${activeRedactionCount} masked${
+                restoredCount > 0 ? `, ${restoredCount} restored locally` : ''
+              }${falsePositiveCount > 0 ? `, ${falsePositiveCount} marked false positive` : ''}).`
+            : '0 potential exposures detected by built-in rules.'}
         </p>
       </div>
 
-      <div className="py-3.5 border-y border-[var(--border-subtle)] flex items-start gap-2.5">
-        <AlertTriangle className="w-4 h-4 mt-0.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
-        <div className="space-y-0.5 text-xs">
-          <div className="font-medium text-[var(--text-primary)]">
+      <Alert tone={findings.length > 0 ? 'warning' : 'info'}>
+        <div className="space-y-1">
+          <p className="text-[var(--text-primary)] font-medium">
             Logan detected potentially sensitive content and replaced it with local placeholders.
-          </div>
-          <p className="text-[var(--text-secondary)] leading-relaxed">
-            Original values stay on your device and are never included in cloud inference payloads. Automated detection is best-effort—inspect the sanitized preview below before continuing.
+          </p>
+          <p>
+            Original values never leave your device in cloud requests: locally restored items are automatically re-masked for Hybrid/Cloud inference unless you explicitly mark an item <strong>Not a secret</strong>.
           </p>
         </div>
+      </Alert>
+
+      {/* Mobile View Switcher (< lg) */}
+      <div className="lg:hidden space-y-4">
+        <Tabs<MobileReviewTab>
+          ariaLabel="Redaction review sections"
+          idPrefix="redaction-review"
+          value={mobileTab}
+          onChange={setMobileTab}
+          options={[
+            { value: 'findings', label: 'Findings & manual mask', count: findings.length },
+            { value: 'preview', label: 'Sanitized log', count: sanitizedLineCount },
+          ]}
+        />
+
+        {mobileTab === 'findings' ? findingsListContent : previewContent}
       </div>
 
-      {findings.length > 0 && (
-        <section aria-labelledby="findings-list-heading" className="space-y-2.5">
-          <h2 id="findings-list-heading" className="text-sm font-medium text-[var(--text-primary)]">
-            Detected findings
-          </h2>
-          <div className="border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
-            {findings.map((finding) => {
-              const isRevealed = revealedIds.has(finding.id);
-              const isEditing = editingId === finding.id;
-              const activeReplacement = finding.customPlaceholder || finding.placeholder;
-
-              return (
-                <div key={finding.id} className="py-3.5 space-y-2.5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                      <span className="font-medium text-amber-700 dark:text-amber-400">
-                        {finding.category}
-                      </span>
-                      <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
-                      <span className="text-[var(--text-secondary)] tabular-nums">
-                        Line {finding.lineNumber}
-                      </span>
-                      <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
-                      <span className="text-[var(--text-muted)]">
-                        {finding.isRedacted ? 'Redacted' : 'Restored'}
-                      </span>
-                    </div>
-
-                    {/* Desktop inline actions */}
-                    <div className="hidden sm:flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => toggleReveal(finding.id)}
-                        aria-label={`${isRevealed ? 'Hide original' : 'Inspect local'} ${finding.category} on line ${finding.lineNumber}`}
-                        className="min-h-[32px] inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70 cursor-pointer transition-colors"
-                      >
-                        {isRevealed ? (
-                          <>
-                            <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Hide</span>
-                          </>
-                        ) : (
-                          <>
-                            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Inspect</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => startEdit(finding)}
-                        aria-label={`Edit placeholder for ${finding.category} on line ${finding.lineNumber}`}
-                        className="min-h-[32px] inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70 cursor-pointer transition-colors"
-                      >
-                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Edit</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateFinding(finding.id, { isRedacted: !finding.isRedacted })
-                        }
-                        aria-label={`${finding.isRedacted ? 'Restore' : 'Redact'} ${finding.category} on line ${finding.lineNumber}`}
-                        className="min-h-[32px] inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70 cursor-pointer transition-colors"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{finding.isRedacted ? 'Restore' : 'Redact'}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {isEditing ? (
-                    <div className="flex items-center gap-2 pt-0.5">
-                      <label htmlFor={`edit-placeholder-${finding.id}`} className="sr-only">
-                        Custom placeholder
-                      </label>
-                      <input
-                        id={`edit-placeholder-${finding.id}`}
-                        type="text"
-                        enterKeyHint="done"
-                        value={draftPlaceholder}
-                        onChange={(e) => setDraftPlaceholder(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') saveEdit(finding.id);
-                          if (e.key === 'Escape') setEditingId(null);
-                        }}
-                        className="flex-1 min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-base sm:text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#0e7c66] dark:focus:border-[#259d84]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => saveEdit(finding.id)}
-                        aria-label="Save placeholder"
-                        className="min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] inline-flex items-center justify-center rounded-md bg-[#0e7c66] text-white dark:bg-[#259d84] dark:text-[#0b0e0f] cursor-pointer"
-                      >
-                        <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                        aria-label="Cancel edit"
-                        className="min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] inline-flex items-center justify-center rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
-                      >
-                        <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="font-mono text-xs space-y-1">
-                      <div className="text-[var(--text-muted)] break-all">
-                        Replacement:{' '}
-                        <span
-                          className={
-                            finding.isRedacted
-                              ? 'text-amber-700 dark:text-amber-300'
-                              : 'line-through text-[var(--text-muted)]'
-                          }
-                        >
-                          {activeReplacement}
-                        </span>
-                      </div>
-                      {isRevealed && (
-                        <div className="text-[var(--text-primary)] break-all">
-                          Original (local): {finding.originalValue}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Mobile 3-up thumb-friendly action row */}
-                  {!isEditing && (
-                    <div className="grid grid-cols-3 gap-1.5 sm:hidden pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleReveal(finding.id)}
-                        aria-label={`${isRevealed ? 'Hide original' : 'Inspect local'} ${finding.category} on line ${finding.lineNumber}`}
-                        className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] active:bg-[var(--bg-elevated)] cursor-pointer"
-                      >
-                        {isRevealed ? (
-                          <>
-                            <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>Hide</span>
-                          </>
-                        ) : (
-                          <>
-                            <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>Inspect</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => startEdit(finding)}
-                        aria-label={`Edit placeholder for ${finding.category} on line ${finding.lineNumber}`}
-                        className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] active:bg-[var(--bg-elevated)] cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>Edit</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateFinding(finding.id, { isRedacted: !finding.isRedacted })
-                        }
-                        aria-label={`${finding.isRedacted ? 'Restore' : 'Redact'} ${finding.category} on line ${finding.lineNumber}`}
-                        className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] active:bg-[var(--bg-elevated)] cursor-pointer"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>{finding.isRedacted ? 'Restore' : 'Redact'}</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      <section aria-labelledby="sanitized-preview-heading" className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 id="sanitized-preview-heading" className="text-sm font-medium text-[var(--text-primary)]">
-            Sanitized log preview
-          </h2>
-          <span className="text-xs text-[var(--text-muted)] tabular-nums">
-            {sanitizedLines.length} lines
-          </span>
-        </div>
-
-        <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-x-auto log-scroll max-h-[320px] sm:max-h-[360px]">
-          <table className="w-full border-collapse font-mono text-xs leading-relaxed">
-            <tbody>
-              {sanitizedLines.map((line, index) => {
-                const segments = splitHighlightedTokens(line, activeTokens);
-                return (
-                  <tr key={index} className="hover:bg-[var(--bg-elevated)]/40">
-                    <td className="sticky left-0 z-10 bg-[var(--bg-surface)] select-none text-right pr-3 pl-3 py-0.5 text-[var(--text-muted)] w-10 align-top border-r border-[var(--border-subtle)] tabular-nums">
-                      {index + 1}
-                    </td>
-                    <td className="px-3 py-0.5 whitespace-pre text-[var(--text-primary)]">
-                      {segments.length === 0 ? ' ' : segments.map((seg, segIdx) =>
-                        seg.isRedactedToken ? (
-                          <mark
-                            key={segIdx}
-                            className="bg-amber-500/18 text-amber-800 dark:bg-amber-400/18 dark:text-amber-300 px-1 rounded-[3px]"
-                          >
-                            {seg.text}
-                          </mark>
-                        ) : (
-                          <span key={segIdx}>{seg.text}</span>
-                        )
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      {/* Desktop Side-by-Side Comparison (>= lg) */}
+      <div className="hidden lg:grid lg:grid-cols-12 lg:gap-6 items-start">
+        <div className="lg:col-span-5">{findingsListContent}</div>
+        <div className="lg:col-span-7 sticky top-6">{previewContent}</div>
+      </div>
 
       {/* Desktop action footer */}
-      <div className="hidden md:flex items-center justify-between gap-2.5 pt-2">
+      <div className="hidden md:flex items-center justify-between gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
         <Button variant="secondary" size="md" onClick={onBackToLog}>
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Back to log</span>
@@ -338,11 +424,11 @@ export function RedactionReviewScreen({
         </Button>
       </div>
 
-      {/* Mobile thumb-reachable bottom action bar (MobileNav is hidden on this step) */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-canvas)]/95 backdrop-blur-sm border-t border-[var(--border-subtle)] px-4 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] flex items-center gap-2">
+      {/* Mobile sticky bottom action bar */}
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] flex items-center gap-2">
         <Button variant="secondary" size="md" onClick={onBackToLog}>
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          <span>Back</span>
+          <span>Back to log</span>
         </Button>
         <Button size="md" onClick={onContinueToDiagnosis} className="flex-1">
           <span>Continue to diagnosis</span>

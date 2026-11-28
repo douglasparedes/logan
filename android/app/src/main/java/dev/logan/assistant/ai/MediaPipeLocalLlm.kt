@@ -6,17 +6,29 @@ import android.os.SystemClock
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import javax.net.ssl.HttpsURLConnection
 
+/**
+ * Separate, explicitly non-Nano local LLM fallback for Android devices whose
+ * hardware does not support Google AICore Gemini Nano.
+ *
+ * Uses Google Gemma 3 1B IT (`int4`, ~530 MB) via MediaPipe LLM Inference with
+ * GPU delegation preferred (`Backend.GPU`) and automatic fallback to `Backend.CPU`.
+ */
 internal class MediaPipeLocalLlm(private val context: Context) {
 
     private val modelsDir = File(context.filesDir, "models")
     private val modelFile = File(modelsDir, MODEL_FILENAME)
+    private val shaFile = File(modelsDir, "$MODEL_FILENAME.sha256")
     private val tempFile = File(modelsDir, "$MODEL_FILENAME.part")
 
     @Volatile
     private var cachedInference: LlmInference? = null
+
+    @Volatile
+    private var activeBackend: String = "GPU"
 
     fun isModelDownloaded(): Boolean {
         return modelFile.exists() && modelFile.length() >= MIN_VALID_MODEL_BYTES
@@ -26,6 +38,8 @@ internal class MediaPipeLocalLlm(private val context: Context) {
         if (!modelFile.exists()) return 0
         return (modelFile.length() / (1024L * 1024L)).toInt()
     }
+
+    fun getActiveBackend(): String = activeBackend
 
     @Synchronized
     fun closeEngine() {
@@ -41,11 +55,98 @@ internal class MediaPipeLocalLlm(private val context: Context) {
     fun deleteModel() {
         closeEngine()
         if (tempFile.exists()) tempFile.delete()
+        if (shaFile.exists()) shaFile.delete()
         if (modelFile.exists()) modelFile.delete()
     }
 
+    private fun isAllowedRedirectHost(host: String?): Boolean {
+        val lower = host?.lowercase()?.trim() ?: return false
+        return lower == "huggingface.co" ||
+            lower.endsWith(".huggingface.co") ||
+            lower == "hf.co" ||
+            lower.endsWith(".hf.co") ||
+            lower.endsWith(".cloudfront.net") ||
+            lower.endsWith(".amazonaws.com")
+    }
+
+    private fun openModelConnection(startUrl: String, cleanToken: String?): HttpsURLConnection? {
+        var currentUrl = startUrl
+        var redirects = 0
+        while (redirects < 8) {
+            val parsedUrl = URL(currentUrl)
+            if (!parsedUrl.protocol.equals("https", ignoreCase = true) ||
+                !isAllowedRedirectHost(parsedUrl.host)
+            ) {
+                throw NativeAiException(
+                    "MODEL_UNAVAILABLE",
+                    "Blocked redirect outside allowlisted Hugging Face CDN HTTPS hosts (${parsedUrl.host})."
+                )
+            }
+
+            val conn = (parsedUrl.openConnection() as HttpsURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 20_000
+                readTimeout = 60_000
+                setRequestProperty("User-Agent", "logan-android/1.1")
+                // Strictly attach Bearer token ONLY on primary huggingface.co host before signed CDN redirect
+                if (cleanToken != null && parsedUrl.host.equals("huggingface.co", ignoreCase = true)) {
+                    setRequestProperty("Authorization", "Bearer $cleanToken")
+                }
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank()) {
+                    throw NativeAiException(
+                        "MODEL_UNAVAILABLE",
+                        "Model download redirect missing Location header."
+                    )
+                }
+                currentUrl = URL(parsedUrl, location).toString()
+                redirects++
+                continue
+            }
+            if (code == 404) {
+                conn.disconnect()
+                return null
+            }
+            if (code == 401) {
+                conn.disconnect()
+                val detail = if (cleanToken == null) {
+                    "Gemma 3 1B is hosted in a gated Hugging Face repository. Please accept Google's Gemma Terms of Use on huggingface.co/litert-community/Gemma3-1B-IT and paste a Hugging Face Read token (hf_...), or import a downloaded .task file."
+                } else {
+                    "Hugging Face rejected the supplied token (HTTP 401 Unauthorized). Check that your hf_... Read token was copied completely without extra spaces."
+                }
+                throw NativeAiException("MODEL_UNAVAILABLE", detail)
+            }
+            if (code == 403) {
+                conn.disconnect()
+                val detail = if (cleanToken == null) {
+                    "Gemma 3 1B requires accepting Google's Gemma Terms of Use on huggingface.co/litert-community/Gemma3-1B-IT and entering a Hugging Face Read token (hf_...), or importing a downloaded .task file."
+                } else {
+                    "Hugging Face returned HTTP 403 Forbidden. Make sure your Hugging Face account has clicked 'Agree and access repository' on huggingface.co/litert-community/Gemma3-1B-IT and that your token has Read access to public gated repositories."
+                }
+                throw NativeAiException("MODEL_UNAVAILABLE", detail)
+            }
+            if (code !in 200..299) {
+                conn.disconnect()
+                throw NativeAiException(
+                    "MODEL_UNAVAILABLE",
+                    "Gemma 3 model download failed with HTTP $code."
+                )
+            }
+            return conn
+        }
+
+        throw NativeAiException(
+            "MODEL_UNAVAILABLE",
+            "Too many redirects while downloading Gemma 3 model."
+        )
+    }
+
     fun downloadModel(
-        downloadUrl: String = DEFAULT_MODEL_URL,
+        hfToken: String? = null,
         onProgress: (percent: Int, downloadedMb: Int, totalMb: Int, status: String) -> Unit
     ) {
         if (!modelsDir.exists()) {
@@ -53,42 +154,24 @@ internal class MediaPipeLocalLlm(private val context: Context) {
         }
         closeEngine()
 
-        var currentUrl = downloadUrl
-        var redirects = 0
-        var connection: HttpURLConnection? = null
+        val cleanToken = hfToken?.trim()?.takeIf { it.isNotEmpty() }
 
         try {
-            while (redirects < 6) {
-                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = false
-                    connectTimeout = 20_000
-                    readTimeout = 60_000
-                    setRequestProperty("User-Agent", "logan-android/1.0")
+            var activeConn: HttpsURLConnection? = null
+            for (candidateUrl in CANDIDATE_MODEL_URLS) {
+                val resolved = openModelConnection(candidateUrl, cleanToken)
+                if (resolved != null) {
+                    activeConn = resolved
+                    break
                 }
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    val location = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    if (location.isNullOrBlank()) {
-                        throw NativeAiException("MODEL_UNAVAILABLE", "Model download redirect missing Location header.")
-                    }
-                    currentUrl = URL(URL(currentUrl), location).toString()
-                    redirects++
-                    continue
-                }
-                if (code !in 200..299) {
-                    conn.disconnect()
-                    throw NativeAiException(
-                        "MODEL_UNAVAILABLE",
-                        "Model download failed with HTTP $code."
-                    )
-                }
-                connection = conn
-                break
             }
 
-            val activeConn = connection
-                ?: throw NativeAiException("MODEL_UNAVAILABLE", "Too many redirects while downloading local model.")
+            if (activeConn == null) {
+                throw NativeAiException(
+                    "MODEL_UNAVAILABLE",
+                    "Could not locate Gemma 3 1B .task artifact on Hugging Face (HTTP 404). You can download the .task file in your browser from huggingface.co/litert-community/Gemma3-1B-IT and tap 'Import .task file'."
+                )
+            }
 
             val totalBytes = activeConn.contentLengthLong.coerceAtLeast(0L)
             val totalMb = (totalBytes / (1024L * 1024L)).toInt()
@@ -96,6 +179,7 @@ internal class MediaPipeLocalLlm(private val context: Context) {
             if (tempFile.exists()) tempFile.delete()
             onProgress(0, 0, totalMb, "downloading")
 
+            val digest = MessageDigest.getInstance("SHA-256")
             activeConn.inputStream.use { input ->
                 FileOutputStream(tempFile).use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -105,6 +189,7 @@ internal class MediaPipeLocalLlm(private val context: Context) {
                         val read = input.read(buffer)
                         if (read <= 0) break
                         output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
                         downloaded += read
                         val downloadedMb = (downloaded / (1024L * 1024L)).toInt()
                         val pct = if (totalBytes > 0L) {
@@ -126,15 +211,25 @@ internal class MediaPipeLocalLlm(private val context: Context) {
                 tempFile.delete()
                 throw NativeAiException(
                     "MODEL_UNAVAILABLE",
-                    "Downloaded file is incomplete or too small to be a valid MediaPipe .task model."
+                    "Downloaded file is incomplete or too small to be a valid Gemma 3 .task bundle."
                 )
             }
 
+            if (totalBytes > 0L && tempFile.length() != totalBytes) {
+                tempFile.delete()
+                throw NativeAiException(
+                    "MODEL_UNAVAILABLE",
+                    "Downloaded byte count did not match expected Content-Length; aborted corrupt model."
+                )
+            }
+
+            val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
             if (modelFile.exists()) modelFile.delete()
             if (!tempFile.renameTo(modelFile)) {
                 tempFile.copyTo(modelFile, overwrite = true)
                 tempFile.delete()
             }
+            shaFile.writeText(shaHex)
 
             val finalMb = getModelSizeMb()
             onProgress(100, finalMb, finalMb, "completed")
@@ -145,7 +240,7 @@ internal class MediaPipeLocalLlm(private val context: Context) {
             tempFile.delete()
             throw NativeAiException(
                 "MODEL_UNAVAILABLE",
-                t.localizedMessage ?: "Failed to download offline MediaPipe model.",
+                t.localizedMessage ?: "Failed to download Gemma 3 MediaPipe fallback model.",
                 t
             )
         }
@@ -161,6 +256,7 @@ internal class MediaPipeLocalLlm(private val context: Context) {
         val input = context.contentResolver.openInputStream(uri)
             ?: throw NativeAiException("MODEL_UNAVAILABLE", "Unable to open selected model file.")
 
+        val digest = MessageDigest.getInstance("SHA-256")
         input.use { src ->
             FileOutputStream(tempFile).use { dst ->
                 val buffer = ByteArray(64 * 1024)
@@ -168,6 +264,7 @@ internal class MediaPipeLocalLlm(private val context: Context) {
                     val read = src.read(buffer)
                     if (read <= 0) break
                     dst.write(buffer, 0, read)
+                    digest.update(buffer, 0, read)
                 }
                 dst.flush()
             }
@@ -177,15 +274,17 @@ internal class MediaPipeLocalLlm(private val context: Context) {
             tempFile.delete()
             throw NativeAiException(
                 "MODEL_UNAVAILABLE",
-                "Selected file is too small to be a valid MediaPipe .task model."
+                "Selected file is too small to be a valid MediaPipe .task / .litertlm model."
             )
         }
 
+        val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
         if (modelFile.exists()) modelFile.delete()
         if (!tempFile.renameTo(modelFile)) {
             tempFile.copyTo(modelFile, overwrite = true)
             tempFile.delete()
         }
+        shaFile.writeText(shaHex)
     }
 
     @Synchronized
@@ -194,17 +293,29 @@ internal class MediaPipeLocalLlm(private val context: Context) {
         if (!isModelDownloaded()) {
             throw NativeAiException(
                 "MODEL_UNAVAILABLE",
-                "Offline MediaPipe model is not downloaded yet."
+                "Offline Gemma 3 MediaPipe fallback model is not downloaded yet."
             )
         }
 
-        val options = LlmInference.LlmInferenceOptions.builder()
-            .setModelPath(modelFile.absolutePath)
-            .setMaxTokens(1280)
-            .setPreferredBackend(LlmInference.Backend.CPU)
-            .build()
+        // Prefer hardware GPU acceleration first (~3-5x faster), falling back cleanly to CPU
+        val engine = try {
+            val gpuOptions = LlmInference.LlmInferenceOptions.builder()
+                .setModelPath(modelFile.absolutePath)
+                .setMaxTokens(1536)
+                .setPreferredBackend(LlmInference.Backend.GPU)
+                .build()
+            activeBackend = "GPU"
+            LlmInference.createFromOptions(context, gpuOptions)
+        } catch (_: Throwable) {
+            val cpuOptions = LlmInference.LlmInferenceOptions.builder()
+                .setModelPath(modelFile.absolutePath)
+                .setMaxTokens(1536)
+                .setPreferredBackend(LlmInference.Backend.CPU)
+                .build()
+            activeBackend = "CPU"
+            LlmInference.createFromOptions(context, cpuOptions)
+        }
 
-        val engine = LlmInference.createFromOptions(context, options)
         cachedInference = engine
         return engine
     }
@@ -218,14 +329,22 @@ internal class MediaPipeLocalLlm(private val context: Context) {
     fun generateResponse(prompt: String): String {
         val engine = getOrCreateEngine()
         return engine.generateResponse(prompt)
-            ?: throw NativeAiException("INVALID_RESPONSE", "Local MediaPipe model returned an empty response.")
+            ?: throw NativeAiException(
+                "INVALID_RESPONSE",
+                "Local Gemma 3 MediaPipe model returned an empty response."
+            )
     }
 
     companion object {
-        private const val MODEL_FILENAME = "local_llm.task"
-        private const val MIN_VALID_MODEL_BYTES = 10L * 1024L * 1024L // 10 MB sanity floor
-        const val DEFAULT_MODEL_NAME = "qwen2.5-1.5b-instruct-q8"
+        private const val MODEL_FILENAME = "gemma3_1b_it_int4.task"
+        private const val MIN_VALID_MODEL_BYTES = 50L * 1024L * 1024L // 50 MB floor for quantized 1B .task
+        const val DEFAULT_MODEL_NAME = "gemma-3-1b-it-int4"
         const val DEFAULT_MODEL_URL =
-            "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task?download=true"
+            "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/Gemma3-1B-IT_multi-prefill-seq_q4_ekv2048.task?download=true"
+        private val CANDIDATE_MODEL_URLS = listOf(
+            DEFAULT_MODEL_URL,
+            "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.task?download=true",
+            "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/Gemma3-1B-IT_multi-prefill-seq_q4_ekv1280.task?download=true"
+        )
     }
 }

@@ -1,14 +1,22 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
+  DEFAULT_REMOTE_AI_CONFIG,
   InferenceMode,
   InferenceSource,
   RuntimeAvailabilityStatus,
   type AnalysisRequest,
   type AnalysisResult,
+  type LocalAiEngine,
+  type RemoteAiConfig,
   type RuntimeStatus,
 } from '../../core/domain/types';
 import { LoganAIError, type AIErrorCode } from '../../core/interfaces/ai';
-import { parseLogContent, runDeterministicDiagnosis } from '../../processing';
+import {
+  buildNumberedLogWindow,
+  groundDiagnosisEvidence,
+  parseLogContent,
+  runDeterministicDiagnosis,
+} from '../../processing';
 import type {
   LocalModelDownloadProgress,
   LoganAiNativePlugin,
@@ -60,6 +68,7 @@ function runDeterministicFallback(
   return {
     diagnosis,
     inferenceSource: InferenceSource.LOCAL_RULES,
+    localEngine: 'DETERMINISTIC_RULES',
     modeUsed: InferenceMode.LOCAL_ONLY,
     elapsedMs: Math.max(1, Math.round(performance.now() - started)),
     modelName: 'logan-deterministic-rules-v1',
@@ -100,6 +109,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
       return {
         availability: RuntimeAvailabilityStatus.DETERMINISTIC_ONLY,
         platform: 'android-capacitor',
+        localEngine: 'DETERMINISTIC_RULES',
         geminiNanoSupported: false,
         hybridAvailable: false,
         modelName: null,
@@ -115,6 +125,18 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
       return await plugin.getRuntimeStatus();
     } catch (err) {
       throw mapNativeError(err, 'NATIVE_PLUGIN_UNAVAILABLE');
+    }
+  }
+
+  async refreshRemoteConfig(): Promise<RemoteAiConfig> {
+    const plugin = this.getPlugin();
+    if (!plugin?.refreshRemoteConfig) {
+      return { ...DEFAULT_REMOTE_AI_CONFIG };
+    }
+    try {
+      return await plugin.refreshRemoteConfig();
+    } catch {
+      return { ...DEFAULT_REMOTE_AI_CONFIG };
     }
   }
 
@@ -150,7 +172,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     if (!plugin) {
       throw new LoganAIError(
         'NATIVE_PLUGIN_UNAVAILABLE',
-        'Cannot warm up Gemini Nano: native LoganAi Capacitor plugin is unavailable.'
+        'Cannot warm up local AI runtime: native LoganAi Capacitor plugin is unavailable.'
       );
     }
     try {
@@ -167,15 +189,37 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     }
   }
 
+  async openExternalUrl(url: string): Promise<void> {
+    const plugin = this.getPlugin();
+    if (plugin?.openExternalUrl) {
+      await plugin.openExternalUrl({ url });
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  async setSystemBarsTheme(dark: boolean): Promise<void> {
+    const plugin = this.getPlugin();
+    if (plugin?.setSystemBarsTheme) {
+      try {
+        await plugin.setSystemBarsTheme({ dark });
+      } catch {
+        // Ignore non-critical UI bar styling errors
+      }
+    }
+  }
+
   async downloadLocalModel(
     onProgress?: (progress: LocalModelDownloadProgress) => void,
-    url?: string
+    hfToken?: string
   ): Promise<RuntimeStatus> {
     const plugin = this.getPlugin();
     if (!plugin?.downloadLocalModel) {
       throw new LoganAIError(
         'NATIVE_PLUGIN_UNAVAILABLE',
-        'Offline MediaPipe model download requires the native Android build.'
+        'Offline Gemma 3 MediaPipe model download requires the native Android build.'
       );
     }
 
@@ -187,7 +231,10 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     }
 
     try {
-      return await plugin.downloadLocalModel(url ? { url } : undefined);
+      const trimmedToken = hfToken?.trim();
+      return await plugin.downloadLocalModel(
+        trimmedToken ? { hfToken: trimmedToken } : undefined
+      );
     } catch (err) {
       throw mapNativeError(err, 'MODEL_UNAVAILABLE');
     } finally {
@@ -202,7 +249,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     if (!plugin?.importLocalModel) {
       throw new LoganAIError(
         'NATIVE_PLUGIN_UNAVAILABLE',
-        'Importing a local .task model requires the native Android build.'
+        'Importing a local .task / .litertlm model requires the native Android build.'
       );
     }
     try {
@@ -217,7 +264,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     if (!plugin?.deleteLocalModel) {
       throw new LoganAIError(
         'NATIVE_PLUGIN_UNAVAILABLE',
-        'Removing the offline model requires the native Android build.'
+        'Removing the offline Gemma 3 model requires the native Android build.'
       );
     }
     try {
@@ -254,8 +301,26 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
       );
     }
 
+    const effectiveLog =
+      request.mode === InferenceMode.LOCAL_ONLY
+        ? request.sanitizedLog
+        : request.cloudSafeLog || request.sanitizedLog;
+
+    const maxBudget =
+      request.mode === InferenceMode.LOCAL_ONLY
+        ? DEFAULT_REMOTE_AI_CONFIG.maxOnDeviceLogChars
+        : DEFAULT_REMOTE_AI_CONFIG.maxCloudLogChars;
+    const windowed = buildNumberedLogWindow(
+      effectiveLog,
+      request.preprocessing,
+      maxBudget
+    );
+
     const nativePromise = plugin.analyze({
-      sanitizedLog: request.sanitizedLog,
+      sanitizedLog: effectiveLog,
+      windowedLog: windowed.windowedLog,
+      wasTruncated: windowed.wasTruncated,
+      includedLineCount: windowed.includedLineCount,
       mode: request.mode,
       userQuestion: request.userQuestion,
       preprocessingSummary: {
@@ -271,6 +336,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
       if (!request.signal) return nativePromise;
       return new Promise<AnalysisResult>((resolve, reject) => {
         const onAbort = () => {
+          void plugin.cancelAnalysis?.().catch(() => undefined);
           reject(new LoganAIError('ABORTED', 'Analysis was cancelled by the user.'));
         };
         if (request.signal?.aborted) {
@@ -292,7 +358,22 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     };
 
     try {
-      return await raceWithAbort();
+      const nativeResult = await raceWithAbort();
+      const grounded = groundDiagnosisEvidence(nativeResult.diagnosis, effectiveLog);
+      grounded.securityFindings = request.securitySummary;
+
+      let resolvedLocalEngine: LocalAiEngine | undefined = nativeResult.localEngine;
+      if (!resolvedLocalEngine && nativeResult.inferenceSource === InferenceSource.ON_DEVICE) {
+        resolvedLocalEngine = nativeResult.modelName?.toLowerCase().includes('gemma')
+          ? 'MEDIAPIPE_GEMMA'
+          : 'AICORE_GEMINI_NANO';
+      }
+
+      return {
+        ...nativeResult,
+        localEngine: resolvedLocalEngine,
+        diagnosis: grounded,
+      };
     } catch (err) {
       const mapped = mapNativeError(err);
       if (mapped.code === 'ABORTED') {

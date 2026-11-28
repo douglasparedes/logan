@@ -12,10 +12,26 @@ export enum InferenceSource {
   LOCAL_RULES = 'LOCAL_RULES',
 }
 
+export type LocalAiEngine =
+  | 'AICORE_GEMINI_NANO'
+  | 'CHROME_GEMINI_NANO'
+  | 'MEDIAPIPE_GEMMA'
+  | 'DETERMINISTIC_RULES';
+
+export type AiCoreDiagnostic =
+  | 'READY'
+  | 'DOWNLOADABLE'
+  | 'DOWNLOADING'
+  | 'STUB_OR_UNINITIALIZED'
+  | 'BOOTLOADER_OR_ATTESTATION'
+  | 'UNSUPPORTED_SOC';
+
 export enum RuntimeAvailabilityStatus {
   AVAILABLE = 'AVAILABLE',
   DOWNLOAD_REQUIRED = 'DOWNLOAD_REQUIRED',
   DOWNLOADING = 'DOWNLOADING',
+  FALLBACK_MODEL_READY = 'FALLBACK_MODEL_READY',
+  FALLBACK_MODEL_DOWNLOADING = 'FALLBACK_MODEL_DOWNLOADING',
   UNSUPPORTED_DEVICE = 'UNSUPPORTED_DEVICE',
   TEMPORARILY_UNAVAILABLE = 'TEMPORARILY_UNAVAILABLE',
   DETERMINISTIC_ONLY = 'DETERMINISTIC_ONLY',
@@ -116,6 +132,8 @@ export interface SecretFinding {
   columnStart: number;
   columnEnd: number;
   isRedacted: boolean;
+  isFalsePositive?: boolean;
+  isManual?: boolean;
   customPlaceholder?: string;
   confidence: ConfidenceLevel;
   contextSnippet: string;
@@ -126,6 +144,7 @@ export interface RedactionResult {
   findings: SecretFinding[];
   activeRedactionCount: number;
   restoredCount: number;
+  falsePositiveCount?: number;
 }
 
 export interface ProbableCause {
@@ -133,6 +152,7 @@ export interface ProbableCause {
   explanation: string;
   confidence: ConfidenceLevel;
   isHypothesis: boolean;
+  evidenceLines?: number[];
 }
 
 export interface DiagnosisEvidence {
@@ -168,12 +188,58 @@ export interface StructuredDiagnosis {
   undeterminedRootCause: boolean;
 }
 
+export interface RemoteAiConfig {
+  cloudModelName: string;
+  temperature: number;
+  maxOnDeviceLogChars: number;
+  maxCloudLogChars: number;
+  hybridModeEnabled: boolean;
+  promptGuidance: string;
+  source: 'default' | 'remote';
+  lastFetchedAt: string | null;
+}
+
+export const DEFAULT_REMOTE_AI_CONFIG: RemoteAiConfig = {
+  cloudModelName: 'gemini-3-flash-preview',
+  temperature: 0.2,
+  maxOnDeviceLogChars: 3500,
+  maxCloudLogChars: 28000,
+  hybridModeEnabled: true,
+  promptGuidance: '',
+  source: 'default',
+  lastFetchedAt: null,
+};
+
+export interface FirebaseAuthUser {
+  uid: string;
+  isAnonymous: boolean;
+  email: string | null;
+  displayName: string | null;
+}
+
+export interface FirebaseEcosystemStatus {
+  configured: boolean;
+  projectId: string | null;
+  appCheckReady: boolean;
+  appCheckDebugMode: boolean;
+  remoteConfig: RemoteAiConfig;
+  authUser: FirebaseAuthUser | null;
+  firestoreAvailable: boolean;
+}
+
 export interface RuntimeStatus {
   availability: RuntimeAvailabilityStatus;
   platform: 'android-capacitor' | 'browser-preview';
+  localEngine?: LocalAiEngine;
   geminiNanoSupported: boolean;
+  aiCoreInstalled?: boolean;
+  aiCoreDiagnostic?: AiCoreDiagnostic | null;
   localMediaPipeReady?: boolean;
+  localMediaPipeBackend?: 'GPU' | 'CPU' | null;
+  localMediaPipeSizeMb?: number | null;
   hybridAvailable: boolean;
+  appCheckConfigured?: boolean;
+  remoteModelName?: string | null;
   modelName: string | null;
   modelVersion: string | null;
   downloadProgressPercent: number | null;
@@ -183,6 +249,7 @@ export interface RuntimeStatus {
 
 export interface AnalysisRequest {
   sanitizedLog: string;
+  cloudSafeLog?: string;
   mode: InferenceMode;
   userQuestion?: string;
   preprocessing: LogPreprocessingMetadata;
@@ -195,6 +262,7 @@ export interface AnalysisRequest {
 export interface AnalysisResult {
   diagnosis: StructuredDiagnosis;
   inferenceSource: InferenceSource;
+  localEngine?: LocalAiEngine;
   modeUsed: InferenceMode;
   elapsedMs: number;
   modelName: string | null;
@@ -220,6 +288,8 @@ export interface SavedAnalysis {
   severity: SeverityLevel;
   category: ErrorCategory;
   inferenceSource: InferenceSource;
+  localEngine?: LocalAiEngine;
+  modeUsed?: InferenceMode;
   modelName: string | null;
   elapsedMs: number;
   redactionCount: number;
@@ -240,7 +310,11 @@ export interface AppSettings {
   theme: ThemePreference;
   defaultInferenceMode: InferenceMode;
   cloudFallbackPermitted: boolean;
+  cloudSyncEnabled: boolean;
   geminiApiKey?: string;
+  firebaseWebConfigJson?: string;
+  appCheckSiteKey?: string;
+  appCheckDebugToken?: string;
   saveOriginalLogsLocally: boolean;
   retentionDays: 7 | 30 | 90 | 0; // 0 = forever
   customPatterns: CustomRedactionPattern[];
@@ -251,20 +325,34 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   theme: 'dark',
   defaultInferenceMode: InferenceMode.LOCAL_ONLY,
   cloudFallbackPermitted: false,
+  cloudSyncEnabled: false,
   geminiApiKey: '',
+  firebaseWebConfigJson: '',
+  appCheckSiteKey: '',
+  appCheckDebugToken: '',
   saveOriginalLogsLocally: false,
   retentionDays: 30,
   customPatterns: [],
 };
 
+/**
+ * Checks whether an LLM runtime (Gemini Nano, Gemma 3 MediaPipe fallback,
+ * permitted Firebase AI Logic Hybrid, or user Gemini API key) is configured.
+ * Note: Deterministic local diagnostics (`LOCAL_RULES`) are ALWAYS available
+ * offline even when `isAiConfigured` returns false — this helper never blocks
+ * app entry or local log analysis.
+ */
 export function isAiConfigured(
   settings: AppSettings,
   runtimeStatus: RuntimeStatus | null
 ): boolean {
   const nanoReady = runtimeStatus?.availability === RuntimeAvailabilityStatus.AVAILABLE;
+  const fallbackLlmReady =
+    runtimeStatus?.availability === RuntimeAvailabilityStatus.FALLBACK_MODEL_READY ||
+    Boolean(runtimeStatus?.localMediaPipeReady);
   const hasApiKey = Boolean(settings.geminiApiKey && settings.geminiApiKey.trim().length > 0);
   const firebaseHybridReady = Boolean(
     runtimeStatus?.hybridAvailable && settings.cloudFallbackPermitted
   );
-  return nanoReady || hasApiKey || firebaseHybridReady;
+  return nanoReady || fallbackLlmReady || hasApiKey || firebaseHybridReady;
 }

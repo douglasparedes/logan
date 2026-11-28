@@ -13,6 +13,22 @@ interface PatternRule {
   confidence: ConfidenceLevel;
 }
 
+type RegExpExecWithIndices = RegExpExecArray & {
+  indices?: Array<[number, number] | undefined>;
+};
+
+const IGNORED_TRIVIAL_VALUES = new Set([
+  'null',
+  'undefined',
+  'true',
+  'false',
+  'none',
+  'empty',
+  '<empty>',
+  '<redacted>',
+  'redacted',
+]);
+
 const BUILTIN_RULES: PatternRule[] = [
   {
     category: SecretCategory.PRIVATE_KEY,
@@ -50,7 +66,21 @@ const BUILTIN_RULES: PatternRule[] = [
   {
     category: SecretCategory.CLOUD_KEY,
     placeholderPrefix: 'CLOUD_KEY',
-    regex: /\b(AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|stripe_(?:live|test)_[A-Za-z0-9]{16,}|pk_(?:live|test)_[A-Za-z0-9]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,})\b/g,
+    regex: /\b(AIza[0-9A-Za-z_-]{35}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|stripe_(?:live|test)_[A-Za-z0-9]{16,}|pk_(?:live|test)_[A-Za-z0-9]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,})\b/g,
+    captureGroup: 1,
+    confidence: ConfidenceLevel.HIGH,
+  },
+  {
+    category: SecretCategory.CLOUD_KEY,
+    placeholderPrefix: 'APPCHECK_DEBUG_TOKEN',
+    regex: /App\s?Check debug token\s*[:=]\s*["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})["']?/gi,
+    captureGroup: 1,
+    confidence: ConfidenceLevel.HIGH,
+  },
+  {
+    category: SecretCategory.CLOUD_KEY,
+    placeholderPrefix: 'WEBHOOK_URL',
+    regex: /\b(https:\/\/hooks\.slack\.com\/services\/T[A-Za-z0-9_]+\/B[A-Za-z0-9_]+\/[A-Za-z0-9_]+)\b/g,
     captureGroup: 1,
     confidence: ConfidenceLevel.HIGH,
   },
@@ -72,6 +102,13 @@ const BUILTIN_RULES: PatternRule[] = [
     category: SecretCategory.API_KEY,
     placeholderPrefix: 'API_KEY',
     regex: /\b(?:api[_-]?key|x-api-key|access[_-]?key|client[_-]?secret|secret[_-]?key)\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{10,})["']?/gi,
+    captureGroup: 1,
+    confidence: ConfidenceLevel.HIGH,
+  },
+  {
+    category: SecretCategory.API_KEY,
+    placeholderPrefix: 'QUERY_SECRET',
+    regex: /[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|client[_-]?secret|sig|signature)=([^&\s"'<>#]{8,})/gi,
     captureGroup: 1,
     confidence: ConfidenceLevel.HIGH,
   },
@@ -105,7 +142,47 @@ const BUILTIN_RULES: PatternRule[] = [
   },
 ];
 
-function computeLineAndColumn(text: string, index: number): { lineNumber: number; columnStart: number; lineText: string } {
+function createGlobalRegexWithIndices(source: string, baseFlags: string): RegExp {
+  const cleanFlags = Array.from(new Set((baseFlags + 'g').split(''))).join('');
+  try {
+    const withIndices = cleanFlags.includes('d') ? cleanFlags : `${cleanFlags}d`;
+    return new RegExp(source, withIndices);
+  } catch {
+    return new RegExp(source, cleanFlags);
+  }
+}
+
+function resolveGroupSpan(
+  match: RegExpExecWithIndices,
+  groupIndex: number | undefined,
+  value: string
+): { startIndex: number; endIndex: number } {
+  if (groupIndex && match.indices && match.indices[groupIndex]) {
+    const [start, end] = match.indices[groupIndex]!;
+    return { startIndex: start, endIndex: end };
+  }
+  if (groupIndex) {
+    // Fallback when `d` flag is unavailable: use lastIndexOf so key prefixes (e.g. `password=password`) never match the key
+    const offset = match[0].lastIndexOf(value);
+    const startIndex = match.index + Math.max(0, offset);
+    return { startIndex, endIndex: startIndex + value.length };
+  }
+  return { startIndex: match.index, endIndex: match.index + value.length };
+}
+
+function isTrivialOrAlreadyRedacted(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (/^\[REDACTED_[A-Z0-9_]+\]$/.test(trimmed)) return true;
+  if (/^\*+$/.test(trimmed)) return true;
+  if (IGNORED_TRIVIAL_VALUES.has(trimmed.toLowerCase())) return true;
+  return false;
+}
+
+function computeLineAndColumn(
+  text: string,
+  index: number
+): { lineNumber: number; columnStart: number; lineText: string } {
   const before = text.slice(0, index);
   const lastNewline = before.lastIndexOf('\n');
   const lineNumber = before.split('\n').length;
@@ -131,19 +208,20 @@ export function detectSensitiveData(
   }> = [];
 
   for (const rule of BUILTIN_RULES) {
-    const regex = new RegExp(rule.regex.source, rule.regex.flags);
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(normalized)) !== null) {
+    const regex = createGlobalRegexWithIndices(rule.regex.source, rule.regex.flags);
+    let match: RegExpExecWithIndices | null;
+    while ((match = regex.exec(normalized) as RegExpExecWithIndices | null) !== null) {
+      if (match[0].length === 0) {
+        regex.lastIndex += 1;
+        continue;
+      }
+
       const value = rule.captureGroup ? match[rule.captureGroup] : match[0];
-      if (!value) continue;
-      // Avoid redacting an already-redacted placeholder
-      if (/^\[REDACTED_[A-Z0-9_]+\]$/.test(value)) continue;
+      if (!value || isTrivialOrAlreadyRedacted(value)) {
+        continue;
+      }
 
-      const fullMatchStart = match.index;
-      const offsetInMatch = rule.captureGroup ? match[0].indexOf(value) : 0;
-      const startIndex = fullMatchStart + Math.max(0, offsetInMatch);
-      const endIndex = startIndex + value.length;
-
+      const { startIndex, endIndex } = resolveGroupSpan(match, rule.captureGroup, value);
       rawMatches.push({
         startIndex,
         endIndex,
@@ -152,31 +230,35 @@ export function detectSensitiveData(
         placeholderPrefix: rule.placeholderPrefix,
         confidence: rule.confidence,
       });
-
-      if (match.index === regex.lastIndex) {
-        regex.lastIndex += 1;
-      }
     }
   }
 
   for (const custom of customPatterns) {
     if (!custom.enabled || !custom.pattern.trim()) continue;
     try {
-      const regex = new RegExp(custom.pattern, 'g');
-      let match: RegExpExecArray | null;
-      while ((match = regex.exec(normalized)) !== null) {
-        const value = match[1] ?? match[0];
-        if (!value) continue;
-        const startIndex = match.index + (match[1] ? match[0].indexOf(value) : 0);
+      const regex = createGlobalRegexWithIndices(custom.pattern, 'g');
+      let match: RegExpExecWithIndices | null;
+      while ((match = regex.exec(normalized) as RegExpExecWithIndices | null) !== null) {
+        if (match[0].length === 0) {
+          regex.lastIndex += 1;
+          continue;
+        }
+
+        const hasGroup1 = typeof match[1] === 'string' && match[1].length > 0;
+        const value = hasGroup1 ? match[1] : match[0];
+        if (!value || isTrivialOrAlreadyRedacted(value)) {
+          continue;
+        }
+
+        const { startIndex, endIndex } = resolveGroupSpan(match, hasGroup1 ? 1 : undefined, value);
         rawMatches.push({
           startIndex,
-          endIndex: startIndex + value.length,
+          endIndex,
           originalValue: value,
           category: SecretCategory.CUSTOM_PATTERN,
           placeholderPrefix: 'CUSTOM',
           confidence: ConfidenceLevel.MEDIUM,
         });
-        if (match.index === regex.lastIndex) regex.lastIndex += 1;
       }
     } catch {
       // Ignore invalid user-supplied regex safely without crashing scan

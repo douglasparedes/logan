@@ -1,6 +1,13 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file('local.properties')
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.withInputStream { localProperties.load(it) }
+}
+def appCheckDebugToken = localProperties.getProperty('APP_CHECK_DEBUG_TOKEN') ?: System.getenv('APP_CHECK_DEBUG_TOKEN') ?: ''
+
 android {
     namespace = "dev.logan.assistant"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -8,9 +15,13 @@ android {
         applicationId "dev.logan.assistant"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 3
+        versionName "1.1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders = [firebaseAppCheckDebugSecret: appCheckDebugToken]
+        if (appCheckDebugToken) {
+            testInstrumentationRunnerArguments['firebaseAppCheckDebugSecret'] = appCheckDebugToken
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -35,6 +46,7 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
+        freeCompilerArgs.add("-Xskip-metadata-version-check")
     }
 }
 
@@ -54,14 +66,19 @@ dependencies {
     // Kotlin & Coroutines
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
 
-    // Firebase AI Logic (hybrid/cloud + Gemini Nano on-device) & App Check
+    // Firebase AI Logic (hybrid/cloud + Gemini Nano on-device), App Check, Remote Config & Auth
     implementation platform('com.google.firebase:firebase-bom:35.2.0')
     implementation 'com.google.firebase:firebase-ai'
     implementation 'com.google.firebase:firebase-ai-ondevice:16.0.0-beta01'
     implementation 'com.google.firebase:firebase-appcheck-playintegrity'
     debugImplementation 'com.google.firebase:firebase-appcheck-debug'
+    implementation 'com.google.firebase:firebase-config'
+    implementation 'com.google.firebase:firebase-auth'
 
-    // On-device MediaPipe LLM Inference (works offline without Android AICore)
+    // Direct AICore Gemini Nano Prompt API (works 100% locally without google-services.json)
+    implementation 'com.google.mlkit:genai-prompt:1.0.0-beta5'
+
+    // Separate non-Nano fallback: Google Gemma 3 1B IT (int4, GPU/CPU) via MediaPipe LLM Inference
     implementation 'com.google.mediapipe:tasks-genai:0.10.22'
 
     // Encrypted local persistence (SQLCipher + AndroidX SQLite)

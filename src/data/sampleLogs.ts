@@ -7,15 +7,15 @@ export interface SampleLogFixture {
 }
 
 /**
- * Synthetic log fixtures for testing and browser preview inspection.
- * All tokens, keys, and passwords below are strictly synthetic placeholders.
+ * Synthetic log fixtures covering all 8 error archetypes for testing and preview.
+ * Every credential, key, token, and host below is strictly synthetic.
  */
 export const SAMPLE_LOG_FIXTURES: SampleLogFixture[] = [
   {
     id: 'pg-auth-failure',
-    label: 'PostgreSQL + JWT Leak',
-    runtime: 'Node.js / Express',
-    description: 'Database connection refusal with exposed connection string and bearer token.',
+    label: 'PostgreSQL Connection Refused',
+    runtime: 'Node.js / pg-pool',
+    description: 'Database connection refusal with synthetic connection string and JWT.',
     content: `2026-11-18T08:12:04.112Z INFO  [api-gateway] Booting order-service v2.4.1 on 10.24.18.42:8080
 2026-11-18T08:12:04.340Z DEBUG [db-pool] Connecting using postgresql://svc_orders:SyntheticPass99!@db.internal:5432/orders_prod
 2026-11-18T08:12:07.352Z ERROR [db-pool] Error: connect ECONNREFUSED 10.24.18.90:5432
@@ -26,9 +26,9 @@ export const SAMPLE_LOG_FIXTURES: SampleLogFixture[] = [
   },
   {
     id: 'python-api-timeout',
-    label: 'Python API Timeout',
+    label: 'Python Traceback & Timeout',
     runtime: 'Python / FastAPI',
-    description: 'Upstream gateway timeout with synthetic API key and internal service URL.',
+    description: 'Upstream HTTP 504 gateway timeout with synthetic API key and internal URL.',
     content: `2026-11-18 09:04:11,203 INFO billing_worker: Dispatching invoice batch to https://billing-core.corp.internal:8443/v2/charge
 2026-11-18 09:04:11,205 DEBUG billing_worker: Using header x-api-key=sk_test_synthetic_demo_key_9876543210abcdef for alice.dev@example.com
 2026-11-18 09:04:41,210 ERROR billing_worker: HTTP 504 Gateway Timeout while awaiting upstream response
@@ -41,14 +41,66 @@ TimeoutError: upstream deadline exceeded after 30000ms`,
   },
   {
     id: 'k8s-oom-kotlin',
-    label: 'Kotlin Container Crash',
+    label: 'Kotlin Heap OOM & Pod Exit',
     runtime: 'Java / Kotlin / K8s',
-    description: 'Kubernetes OOMKilled exit with synthetic AWS key in environment dump.',
+    description: 'OutOfMemoryError and exit code 137 with synthetic AWS credentials.',
     content: `2026-11-18T10:21:00.004Z INFO  [Startup] Starting TelemetryConsumerApplication on pod telemetry-7d89f
 2026-11-18T10:21:00.118Z WARN  [Config] Fallback env loaded: AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
 2026-11-18T10:21:18.902Z ERROR [Consumer] java.lang.OutOfMemoryError: Java heap space
     at com.example.telemetry.BatchAggregator.allocateBuffer(BatchAggregator.kt:88)
     at com.example.telemetry.BatchAggregator.consume(BatchAggregator.kt:51)
 2026-11-18T10:21:19.010Z FATAL [Container] Process exited with exit code 137 (OOMKilled)`,
+  },
+  {
+    id: 'http-500-webhook',
+    label: 'HTTP 500 Webhook Failure',
+    runtime: 'HTTP / REST API',
+    description: 'Unhandled 500 Internal Server Error with query token and webhook URL.',
+    content: `2026-11-18T11:15:20.100Z INFO  [router] POST /v1/webhooks/stripe?api_key=synth_query_token_88990011
+2026-11-18T11:15:20.145Z WARN  [notifier] Alert target configured: https://hooks.slack.com/services/T00000000/B00000000/SyntheticWebhookToken00000
+2026-11-18T11:15:20.412Z ERROR [router] HTTP/1.1 500 Internal Server Error — PayloadValidationError: expected numeric amount_cents, received string
+    at validateWebhookBody (/srv/api/routes/webhooks.ts:67:11)
+    at Layer.handle [as handle_request] (/srv/api/node_modules/express/lib/router/layer.js:95:5)`,
+  },
+  {
+    id: 'jwt-auth-401',
+    label: 'JWT Signature 401 Rejection',
+    runtime: 'Auth Middleware',
+    description: 'Authentication failure from mismatched signing key with exposed Bearer token.',
+    content: `2026-11-18T12:40:02.011Z DEBUG [auth] Incoming header Authorization: Bearer synthetic_bearer_secret_token_9988776655
+2026-11-18T12:40:02.019Z ERROR [auth] JsonWebTokenError: invalid signature while verifying audience=api.internal
+2026-11-18T12:40:02.020Z ERROR [http] Responded status=401 Unauthorized for caller ops.lead@example.org`,
+  },
+  {
+    id: 'network-dns-tls',
+    label: 'DNS & TLS Socket Reset',
+    runtime: 'Network / Ingress',
+    description: 'ENOTFOUND and ECONNRESET transport failures calling internal cluster service.',
+    content: `2026-11-18T13:05:09.100Z INFO  [sync] Connecting to https://ledger-sync.svc.cluster.local:9443/healthz from 172.20.4.19
+2026-11-18T13:05:10.104Z ERROR [sync] Error: getaddrinfo ENOTFOUND ledger-sync.svc.cluster.local
+2026-11-18T13:05:12.440Z ERROR [sync] SocketError: read ECONNRESET during TLS handshake with fallback 192.168.40.12:9443`,
+  },
+  {
+    id: 'docker-deploy-pem',
+    label: 'Docker Port Conflict & PEM Key',
+    runtime: 'Docker / Container',
+    description: 'Container crash loop on port 8080 with accidental multiline PEM private key dump.',
+    content: `2026-11-18T14:22:01.000Z INFO  [entrypoint] Loading TLS key material for edge-proxy
+-----BEGIN RSA PRIVATE KEY-----
+MIIEpAIBAAKCAQEAsyntheticKeyMaterialLineOne000000000000000000000
+SyntheticKeyMaterialLineTwo1111111111111111111111111111111111111
+-----END RSA PRIVATE KEY-----
+2026-11-18T14:22:01.210Z ERROR [server] Error: listen EADDRINUSE: address already in use 0.0.0.0:8080
+2026-11-18T14:22:01.215Z FATAL [docker] Container edge-proxy exited with code 1 (CrashLoopBackOff)`,
+  },
+  {
+    id: 'nodejs-typeerror',
+    label: 'Node.js Runtime TypeError',
+    runtime: 'Node.js / Worker',
+    description: 'Uncaught null-dereference TypeError in background worker with password config.',
+    content: `2026-11-18T15:50:11.800Z INFO  [worker] Starting session cleanup with redis_pwd= password=SyntheticRedisPass42!
+2026-11-18T15:50:11.912Z ERROR [worker] TypeError: Cannot read properties of undefined (reading 'expiresAt')
+    at pruneExpiredSession (/app/src/jobs/cleanup.ts:39:28)
+    at processTicksAndRejections (node:internal/process/task_queues:95:5)`,
   },
 ];

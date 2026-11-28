@@ -1,15 +1,17 @@
 import { useMemo, useState } from 'react';
-import { Search, Trash2, Clock } from 'lucide-react';
+import { Search, Trash2, Clock, ArrowUpDown, X } from 'lucide-react';
 import {
   ErrorCategory,
   SeverityLevel,
   type SavedAnalysis,
 } from '../../core/domain/types';
 import { filterAndSortAnalyses } from '../../storage/repositories/indexedDbRepository';
-import { EmptyState } from '../../components/ui/EmptyState';
+import { EmptyState } from '../../components/feedback/EmptyState';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { Input } from '../../components/ui/Input';
+import { Select } from '../../components/ui/Select';
 import {
-  SeverityText,
+  SeverityBadge,
   formatInferenceSource,
   formatRelativeOrDate,
 } from '../../components/ui/SeverityLabel';
@@ -20,6 +22,17 @@ interface HistoryScreenProps {
   onDeleteAnalysis: (id: string) => void;
   onStartNewAnalysis: () => void;
 }
+
+const SEVERITY_CHIPS: Array<{ value: SeverityLevel | 'all'; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: SeverityLevel.CRITICAL, label: 'Critical' },
+  { value: SeverityLevel.HIGH, label: 'High' },
+  { value: SeverityLevel.MEDIUM, label: 'Medium' },
+  { value: SeverityLevel.LOW, label: 'Low' },
+  { value: SeverityLevel.INFO, label: 'Info' },
+];
+
+const ALL_CATEGORIES = Object.values(ErrorCategory);
 
 export function HistoryScreen({
   analyses,
@@ -47,93 +60,101 @@ export function HistoryScreen({
   const pendingDeleteItem = analyses.find((a) => a.id === pendingDeleteId);
 
   return (
-    <div className="space-y-6">
-      <div className="space-y-1">
-        <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.02em]">
-          History
-        </h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          Saved local analyses stored exclusively on this device.
-        </p>
+    <div className="space-y-5">
+      <div className="flex items-end justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="font-display text-xl sm:text-2xl font-semibold">History</h1>
+          <p className="text-sm text-[var(--text-secondary)]">
+            Saved diagnostic reports stored locally on this device.
+          </p>
+        </div>
+
+        {analyses.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setSortOrder((s) => (s === 'newest' ? 'oldest' : 'newest'))}
+            className="min-h-[40px] md:min-h-[36px] px-3 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 transition-colors"
+          >
+            <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{sortOrder === 'newest' ? 'Newest first' : 'Oldest first'}</span>
+          </button>
+        )}
       </div>
 
       {analyses.length > 0 && (
-        <div className="space-y-2">
-          <div className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-2">
-            <div className="col-span-2 sm:col-span-1 relative min-w-0">
-              <Search
-                className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+            <div className="sm:col-span-8">
               <label htmlFor="history-search" className="sr-only">
                 Search saved analyses
               </label>
-              <input
+              <Input
                 id="history-search"
                 type="search"
                 enterKeyHint="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search title, summary, or log..."
-                className="w-full min-h-[44px] sm:min-h-[38px] pl-9 sm:pl-8 pr-3 py-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-base sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#0e7c66] dark:focus:border-[#259d84] transition-colors"
+                placeholder="Search title, summary, category, or sanitized log..."
+                leadingIcon={<Search className="w-4 h-4" />}
+                trailingAction={
+                  search ? (
+                    <button
+                      type="button"
+                      onClick={() => setSearch('')}
+                      aria-label="Clear search"
+                      className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  ) : undefined
+                }
               />
             </div>
 
-            <div className="min-w-0">
-              <label htmlFor="history-severity-filter" className="sr-only">
-                Filter by severity
-              </label>
-              <select
-                id="history-severity-filter"
-                value={severityFilter}
-                onChange={(e) => setSeverityFilter(e.target.value as SeverityLevel | 'all')}
-                className="w-full min-w-0 sm:w-auto min-h-[44px] sm:min-h-[38px] px-2.5 py-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-base sm:text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[#0e7c66] dark:focus:border-[#259d84] transition-colors"
-              >
-                <option value="all">All severities</option>
-                <option value={SeverityLevel.CRITICAL}>Critical</option>
-                <option value={SeverityLevel.HIGH}>High</option>
-                <option value={SeverityLevel.MEDIUM}>Medium</option>
-                <option value={SeverityLevel.LOW}>Low</option>
-                <option value={SeverityLevel.INFO}>Info</option>
-              </select>
-            </div>
-
-            <div className="min-w-0">
+            <div className="sm:col-span-4">
               <label htmlFor="history-category-filter" className="sr-only">
                 Filter by category
               </label>
-              <select
+              <Select
                 id="history-category-filter"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value as ErrorCategory | 'all')}
-                className="w-full min-w-0 sm:w-auto min-h-[44px] sm:min-h-[38px] px-2.5 py-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-base sm:text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[#0e7c66] dark:focus:border-[#259d84] transition-colors"
+                className="w-full"
               >
                 <option value="all">All categories</option>
-                {Object.values(ErrorCategory).map((cat) => (
+                {ALL_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
+          </div>
 
-            <div className="col-span-2 sm:col-span-1 flex items-center justify-between sm:block pt-0.5 sm:pt-0">
-              <span className="text-xs text-[var(--text-muted)] tabular-nums sm:hidden">
-                {filtered.length} {filtered.length === 1 ? 'analysis' : 'analyses'}
-              </span>
-              <label htmlFor="history-sort" className="sr-only">
-                Sort order
-              </label>
-              <select
-                id="history-sort"
-                value={sortOrder}
-                onChange={(e) => setSortOrder(e.target.value as 'newest' | 'oldest')}
-                className="w-auto min-h-[40px] sm:min-h-[38px] px-2.5 py-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm sm:text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[#0e7c66] dark:focus:border-[#259d84] transition-colors"
-              >
-                <option value="newest">Newest first</option>
-                <option value="oldest">Oldest first</option>
-              </select>
-            </div>
+          {/* Severity Filter Strip */}
+          <div
+            role="group"
+            aria-label="Filter by severity"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+          >
+            {SEVERITY_CHIPS.map((chip) => {
+              const active = severityFilter === chip.value;
+              return (
+                <button
+                  key={chip.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSeverityFilter(chip.value)}
+                  className={`min-h-[36px] px-3 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                    active
+                      ? 'bg-[#0e7c66] text-white dark:bg-[#259d84] dark:text-[#0b0e0f]'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -142,7 +163,7 @@ export function HistoryScreen({
         <EmptyState
           icon={<Clock className="w-5 h-5" aria-hidden="true" />}
           title="No analyses saved"
-          description="Completed reports you save appear here for offline lookup and export."
+          description="Completed diagnostic reports you save appear here for offline lookup and export."
           actionLabel="Analyze logs"
           onAction={onStartNewAnalysis}
         />
@@ -150,7 +171,7 @@ export function HistoryScreen({
         <EmptyState
           icon={<Search className="w-5 h-5" aria-hidden="true" />}
           title="No matching analyses"
-          description="Adjust your search query or clear severity and category filters."
+          description="Adjust your search query or reset active severity and category filters."
           actionLabel="Reset filters"
           onAction={() => {
             setSearch('');
@@ -163,25 +184,28 @@ export function HistoryScreen({
           {filtered.map((item) => (
             <div
               key={item.id}
-              className="flex items-center justify-between gap-2 py-3.5 sm:px-2 sm:-mx-2 rounded-md hover:bg-[var(--bg-elevated)]/45 transition-colors"
+              className="py-3 px-1 flex items-center justify-between gap-2 hover:bg-[var(--bg-elevated)]/40 transition-colors"
             >
               <button
                 type="button"
                 onClick={() => onSelectAnalysis(item)}
-                className="flex-1 min-w-0 min-h-[44px] text-left space-y-1 py-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e7c66] dark:focus-visible:ring-[#259d84] cursor-pointer"
+                className="flex-1 min-w-0 text-left space-y-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0e7c66] dark:focus-visible:ring-[#259d84] rounded"
               >
-                <div className="text-[13px] sm:text-[13px] font-medium text-[var(--text-primary)] truncate">
-                  {item.title}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                    {item.title}
+                  </span>
+                  <span className="text-xs text-[var(--text-muted)] tabular-nums shrink-0">
+                    {formatRelativeOrDate(item.createdAt)}
+                  </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-secondary)]">
+
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-secondary)]">
+                  <SeverityBadge severity={item.severity} />
                   <span>{item.category}</span>
                   <span aria-hidden="true">·</span>
-                  <SeverityText severity={item.severity} />
-                  <span aria-hidden="true">·</span>
-                  <span>{formatInferenceSource(item.inferenceSource)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums text-[var(--text-muted)]">
-                    {formatRelativeOrDate(item.createdAt)}
+                  <span>
+                    {formatInferenceSource(item.inferenceSource, item.localEngine, item.modelName)}
                   </span>
                 </div>
               </button>
@@ -190,9 +214,9 @@ export function HistoryScreen({
                 type="button"
                 onClick={() => setPendingDeleteId(item.id)}
                 aria-label={`Delete analysis ${item.title}`}
-                className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 hover:bg-[var(--bg-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e7c66] dark:focus-visible:ring-[#259d84] shrink-0 cursor-pointer transition-colors"
+                className="min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px] inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 active:bg-[var(--bg-elevated)] shrink-0 cursor-pointer transition-colors"
               >
-                <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           ))}

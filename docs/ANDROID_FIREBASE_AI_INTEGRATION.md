@@ -1,52 +1,95 @@
-# logan — Android Native Gemini Nano & Firebase AI Logic Integration Guide
+# `logan` — Android Gemini Nano, Gemma 3 Fallback & Firebase AI Logic Integration Guide
 
-This document describes the native Android (Kotlin + Capacitor) implementation boundary for the React application in `src/platform/capacitor/capacitorNativeAdapter.ts` and `src/platform/native-ai/nativeContract.ts`.
+This document explains the production and development setup for `logan` across **Android (Kotlin + Capacitor)** (`android/app/src/main/java/dev/logan/assistant/`) and **Web (`src/ai/`, `src/firebase/`)**.
 
-## 1. Architecture Boundaries
+---
 
-1. **Sanitization happens strictly before AI invocation**
-   - `src/processing/detection/secretDetector.ts` and `src/processing/redaction/redactionEngine.ts` execute locally inside the WebView / Capacitor runtime.
-   - Only `sanitizedLog`, `userQuestion`, and `preprocessingSummary` cross the bridge to `LoganAiPlugin`.
-   - Raw unredacted logs and local redaction mappings stay in encrypted local storage (SQLCipher + Android Keystore on Android; IndexedDB in browser preview).
+## 1. Privacy & Security Invariants
 
-2. **Inference Modes**
-   - `LOCAL_ONLY`: Calls Android AICore / Gemini Nano on-device only. If the on-device model is not downloaded or unsupported, falls back strictly to deterministic local rules (`LOCAL_RULES`) or returns `MODEL_UNAVAILABLE` — never calls cloud endpoints.
-   - `HYBRID_ALLOWED`: Uses Firebase AI Logic Hybrid (`InferenceMode.PREFER_ON_DEVICE`) only when `explicitCloudConsent === true`.
-   - `CLOUD_ONLY`: Requires explicit user confirmation and sends only `sanitizedLog`.
+1. **Local Deterministic Preprocessing Always Runs First**
+   - [logScan.worker.ts](../src/processing/worker/logScan.worker.ts), [secretDetector.ts](../src/processing/detection/secretDetector.ts), and [redactionEngine.ts](../src/processing/redaction/redactionEngine.ts) parse logs and mask sensitive data locally on-device before any AI model is invoked, preserving 1:1 line numbers even across multiline PEM keys.
+2. **Cloud-Safe Auto-Remasking**
+   - `buildCloudSafeLog()` automatically re-masks any finding that was temporarily revealed for local inspection unless the user explicitly marked that item as **Not a secret (false positive)**.
+   - Raw unredacted logs (`originalLog`) and secret mappings (`redactions`) stay in encrypted local storage (`SQLCipher` + `Android Keystore` AES-256-GCM on Android; `IndexedDB` on Web) and are blocked by [firestore.rules](../firestore.rules).
+3. **100% Non-Blocking Local-First Operation**
+   - Users can always enter `logan`, scan logs, inspect redactions, and generate deterministic local diagnostic reports (`LOCAL_RULES`) offline without creating an account, downloading weights, or configuring Firebase.
 
-3. **Inference Source Reporting**
-   - The native Kotlin plugin must inspect the actual response metadata from Firebase AI Logic / AICore and return:
-     - `ON_DEVICE` when executed locally on Gemini Nano.
-     - `IN_CLOUD` when executed via Firebase AI Logic cloud fallback.
-     - `LOCAL_RULES` when executed deterministically without LLM inference.
+---
 
-## 2. Firebase & App Check Setup
+## 2. Android 4-Tier Inference Architecture & Strict Runtime Separation
 
-1. Create a Firebase project and register the Android app (`google-services.json` placed in `android/app/`).
-2. **Enable Firebase App Check** (mandatory before enabling cloud fallback):
-   - Production builds: Play Integrity provider (`PlayIntegrityAppCheckProviderFactory`).
-   - Debug builds: Debug App Check provider (`DebugAppCheckProviderFactory`) with debug token registered in Firebase Console.
-3. Do **not** embed Gemini API keys in `src/` or `assets/`, do **not** enable Firebase Analytics on log payloads, and do **not** create Firestore sync collections for logs.
+`LoganAiEngine.kt` implements an explicit cascade that **never conflates** fallback models with real Android AICore Gemini Nano:
 
-## 3. Native Android Dependencies (`android/app/build.gradle`)
+| Tier | Mode | Engine (`localEngine`) | SDK / Runtime | UI Badge |
+| :--- | :--- | :--- | :--- | :--- |
+| **1** | `LOCAL_ONLY` | `AICORE_GEMINI_NANO` | `com.google.mlkit:genai-prompt` (Android AICore) | `On-device · Gemini Nano` |
+| **2** | `LOCAL_ONLY` | `MEDIAPIPE_GEMMA` | `com.google.mediapipe:tasks-genai` (`gemma-3-1b-it-int4`, GPU → CPU) | `On-device · Gemma 3` |
+| **3** | `LOCAL_ONLY` | `DETERMINISTIC_RULES` | TypeScript rule-based engine (`logan-deterministic-rules-v1`) | `Local rules` |
+| **4** | `HYBRID_ALLOWED` | `AICORE_GEMINI_NANO` or `undefined` | `com.google.firebase:firebase-ai` (`PREFER_ON_DEVICE`, App Check) | `On-device · Gemini Nano` or `Cloud Gemini` |
 
-Configured in `android/app/build.gradle` (`minSdkVersion = 26`, `compileSdkVersion = 36`, Java/Kotlin JVM 21):
+### Why Both ML Kit GenAI and Firebase AI Logic Are Included on Android
+- **ML Kit GenAI Prompt API (`com.google.mlkit:genai-prompt:1.0.0-beta5`):** Talks directly to Android's system `com.google.android.aicore` service for `LOCAL_ONLY` Gemini Nano execution **even when `google-services.json` is not configured**.
+- **Manifest Visibility (`AndroidManifest.xml`):** Declares `<queries><package android:name="com.google.android.aicore" /></queries>` so Android 11+ (API 30+) package visibility permits inspecting AICore installation and distinguishing stub APKs from updatable AICore builds.
+- **4,000-Token Context Window Fit:** Default `ai_max_on_device_log_chars` is set to `3500` so line-numbered excerpts plus structured JSON instructions stay safely inside AICore Gemini Nano's 4K total token budget.
+- **Troubleshooting Supported Flagships:** On freshly reset Pixel / Samsung / Snapdragon 8 Gen 3+ devices where AICore reports `DOWNLOADABLE` or `601/606`, open **Settings → Developer options → AICore Settings**, enable **AICore Persistent**, and update **Android AICore** via Google Play over Wi-Fi.
+
+### Separate Non-AICore Fallback: Google Gemma 3 1B IT (`int4`, ~530 MB)
+- On devices whose SoC does not support Android AICore, `MediaPipeLocalLlm.kt` offers an optional **Gemma 3 1B IT (`int4`)** download (`litert-community/Gemma3-1B-IT`) with hardware `Backend.GPU` preferred and automatic fallback to `Backend.CPU`.
+- Downloads are pinned strictly to HTTPS Hugging Face hosts with Content-Length + SHA-256 verification (no arbitrary URLs). Because `litert-community/Gemma3-1B-IT` is gated by the Gemma Terms of Use on Hugging Face, users can either supply an ephemeral Hugging Face read token (`hf_...`, never persisted) or sideload/import a `.task` / `.litertlm` file via Android's document picker (`adb push` + Import).
+
+---
+
+## 3. Firebase Provisioning & Native Setup
+
+### Step 1: Provision Firebase AI Logic
+From the repository root (requires Node.js 20+ and Firebase CLI login):
+
+```bash
+npx -y firebase-tools@latest projects:list
+npx -y firebase-tools@latest apps:list
+npx -y firebase-tools@latest init ailogic
+npx -y firebase-tools@latest deploy --only firestore:rules,remoteconfig,auth
+```
+
+### Step 2: Native Android Dependencies (`android/app/build.gradle`)
 - `com.google.firebase:firebase-bom:35.2.0`
-- `com.google.firebase:firebase-ai` (Firebase AI Logic SDK with hybrid on-device + cloud support)
-- `com.google.firebase:firebase-ai-ondevice:16.0.0-beta01` (AICore / ML Kit Prompt API extension; requires `minSdkVersion >= 26`)
-- `com.google.firebase:firebase-appcheck-playintegrity` + `debugImplementation 'com.google.firebase:firebase-appcheck-debug'` (switched cleanly via `src/debug` and `src/release` `AppCheckInstaller.kt`)
-- `net.zetetic:sqlcipher-android:4.10.0@aar` + `androidx.sqlite:sqlite:2.4.0` + Android Keystore (`AES/GCM/NoPadding`) for encrypted local SQLite persistence (`analyses`, `redactions`, `settings`) with `android:allowBackup="false"`.
+- `com.google.firebase:firebase-ai`
+- `com.google.firebase:firebase-ai-ondevice:16.0.0-beta01`
+- `com.google.firebase:firebase-appcheck-playintegrity` (release) & `firebase-appcheck-debug` (debug)
+- `com.google.firebase:firebase-config`
+- `com.google.mlkit:genai-prompt:1.0.0-beta5`
+- `com.google.mediapipe:tasks-genai:0.10.22`
+- `net.zetetic:sqlcipher-android:4.10.0@aar` & `androidx.sqlite:sqlite:2.4.0`
 
-## 4. Implemented Native Modules (`android/app/src/main/java/dev/logan/assistant/`)
+Place your Android `google-services.json` in `android/app/google-services.json`.
 
-- `LoganApplication.kt`: Loads native `sqlcipher` library and initializes Firebase + variant-appropriate App Check when `google-services.json` is present (safe offline fallback if omitted).
-- `MainActivity.kt`: Registers `LoganAiPlugin` before `super.onCreate(savedInstanceState)`.
-- `LoganAiPlugin.kt`: `@CapacitorPlugin(name = "LoganAi")` implementing `getRuntimeStatus`, `downloadModel` (with `modelDownloadProgress` listener events), `warmUp`, `analyze`, and SQLCipher `storage*` methods bridged by `src/storage/repositories/capacitorSqlCipherRepository.ts`.
-- `ai/LoganAiEngine.kt` & `ai/DiagnosisContractMapper.kt`: Wraps `FirebaseAIOnDevice.checkStatus()` / `.download()` / `warmUp()`, enforces `explicitCloudConsent`, routes `LOCAL_ONLY` via `InferenceMode.ONLY_ON_DEVICE`, `HYBRID_ALLOWED` via `InferenceMode.PREFER_ON_DEVICE`, and `CLOUD_ONLY` via `InferenceMode.ONLY_IN_CLOUD`, normalizes `StructuredDiagnosis` JSON, and reports actual `ON_DEVICE` / `IN_CLOUD` inference source.
-- `storage/KeystoreKeyManager.kt` & `storage/EncryptedLoganStore.kt`: Hardware-backed AES-256-GCM key wrapping a random 256-bit SQLCipher passphrase (`logan_encrypted.db`).
+### Step 3: Firebase App Check (Debug vs. Production)
+Firebase AI Logic calls initialize `Firebase.ai(backend = GenerativeBackend.googleAI(), useLimitedUseAppCheckTokens = true)` for replay protection.
 
-## 5. Privacy Constraints
+- **Debug Configuration (`src/debug/.../AppCheckInstaller.kt`):**
+  1. Uses `DebugAppCheckProviderFactory`.
+  2. Generate a debug token in **Firebase Console → App Check → Apps → Manage debug tokens**.
+  3. Add it to gitignored `android/local.properties` (never commit debug tokens):
+     ```properties
+     APP_CHECK_DEBUG_TOKEN=your-registered-uuid
+     ```
+  4. For Web local dev, set `VITE_APPCHECK_DEBUG_TOKEN` in gitignored `.env.local`.
+- **Production Configuration (`src/release/.../AppCheckInstaller.kt`):**
+  1. Register your release signing key's **SHA-256** fingerprint in Firebase Console and enable **Play Integrity** for the Android app.
+  2. On Web, register a **reCAPTCHA Enterprise** site key and set `VITE_RECAPTCHA_ENTERPRISE_SITE_KEY`.
 
-- Never log `sanitizedLog` or `originalLog` to Android `Log.d` / Crashlytics / Firebase Analytics.
-- Never transmit `originalLog` or `redactions` records to any remote endpoint.
-- Always honor user retention settings and `deleteAllLocalData` by deleting SQLCipher database files and destroying the Android Keystore key alias + wrapped passphrase.
+---
+
+## 4. Physical Android Device Verification Checklist
+
+1. Build and sync web assets into the Capacitor Android project:
+   ```bash
+   C:\Users\dougl\.bun\bin\bun.exe run cap:sync
+   ```
+2. Open `android/` in Android Studio and deploy to a physical Android device (locked bootloader required for AICore).
+3. Verify on an AICore-supported phone:
+   - Dashboard & AI Options show **Gemini Nano available** (`AICore_GEMINI_NANO`).
+   - Running **Local only** produces a report badged `On-device · Gemini Nano` even in Airplane Mode.
+4. Verify on a non-AICore phone:
+   - Status honestly reports **Device not supported for Gemini Nano**.
+   - **Local only** immediately succeeds with `Local rules` (or `On-device · Gemma 3` after importing/downloading Gemma 3 1B).

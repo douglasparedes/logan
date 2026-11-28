@@ -2,7 +2,11 @@ package dev.logan.assistant
 
 import android.app.Application
 import android.util.Log
+import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.remoteconfig.remoteConfig
+import com.google.firebase.remoteconfig.remoteConfigSettings
 
 class LoganApplication : Application() {
     override fun onCreate() {
@@ -22,7 +26,7 @@ class LoganApplication : Application() {
     private fun initializeFirebaseIfConfigured() {
         val googleAppIdRes = resources.getIdentifier("google_app_id", "string", packageName)
         if (googleAppIdRes == 0) {
-            // google-services.json not yet supplied; on-device AICore and encrypted local storage continue offline.
+            // google-services.json not yet supplied; on-device AICore/MediaPipe and encrypted local storage continue offline.
             return
         }
 
@@ -32,9 +36,40 @@ class LoganApplication : Application() {
             }
             if (FirebaseApp.getApps(this).isNotEmpty()) {
                 AppCheckInstaller.install(this)
+                initializeRemoteConfigAsync()
+                initializeAnonymousAuthAsync()
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Firebase / App Check initialization skipped: ${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun initializeRemoteConfigAsync() {
+        try {
+            val rc = Firebase.remoteConfig
+            val intervalSec = if (BuildConfig.DEBUG) 10L else 3600L
+            rc.setConfigSettingsAsync(
+                remoteConfigSettings {
+                    minimumFetchIntervalInSeconds = intervalSec
+                }
+            )
+            rc.setDefaultsAsync(R.xml.remote_config_defaults)
+                .addOnCompleteListener {
+                    rc.fetchAndActivate()
+                }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Remote Config initialization skipped: ${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun initializeAnonymousAuthAsync() {
+        try {
+            val auth = FirebaseAuth.getInstance()
+            if (auth.currentUser == null) {
+                auth.signInAnonymously()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Anonymous Auth initialization skipped: ${t.javaClass.simpleName}")
         }
     }
 

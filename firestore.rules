@@ -1,0 +1,297 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model & Privacy Invariants — logan
+// ===============================================================
+//
+// Application Context:
+//   `logan` is a local-first log analysis and secret redaction assistant.
+//   Cloud Firestore is used strictly for optional cross-device sync of
+//   SANITIZED diagnosis reports and non-sensitive UI/runtime preferences.
+//
+// Critical Privacy Boundary (NEVER Permitted in Firestore):
+//   - `originalLog` (raw unredacted log text)
+//   - `redactions` (raw secret findings / placeholder-to-secret mappings)
+//   - `geminiApiKey` (user-supplied Gemini API key)
+//   - `saveOriginalLogsLocally` (device-local raw storage flag)
+//   All four are blocked by strict `hasOnly()` field allowlists, nested map
+//   key checks, and default-deny rules on all unenumerated paths/collections.
+//
+// ---------------------------------------------------------------
+// 1. Collection: /users/{userId}/analyses/{analysisId}
+//    Document ID: {analysisId} (1..128 chars, must equal `data.id`)
+//    Access: Authenticated owner only (`request.auth.uid == userId`)
+//    Operations: get, list (`read`), create, update, delete
+//    Required Fields (11):
+//      - id: string (1..128 chars, == analysisId, immutable on update)
+//      - title: string (1..300 chars)
+//      - sanitizedLog: string (1..200000 chars)
+//      - diagnosis: map (<= 20 keys; forbidden secret keys rejected)
+//      - severity: string enum in ['critical', 'high', 'medium', 'low', 'info']
+//      - category: string (1..80 chars)
+//      - inferenceSource: string enum in ['ON_DEVICE', 'IN_CLOUD', 'LOCAL_RULES']
+//      - elapsedMs: int or float (>= 0, <= 86400000)
+//      - redactionCount: int (>= 0, <= 1000000)
+//      - createdAt: string (10..64 chars, ISO timestamp, immutable on update)
+//      - updatedAt: string (10..64 chars, ISO timestamp)
+//    Optional / Nullable Fields (3):
+//      - modeUsed: null or string enum in ['LOCAL_ONLY', 'HYBRID_ALLOWED', 'CLOUD_ONLY']
+//      - modelName: null or string (<= 120 chars)
+//      - userQuestion: null or string (<= 2000 chars)
+//
+// ---------------------------------------------------------------
+// 2. Singleton Document: /users/{userId}/settings/preferences
+//    Document ID: literal `preferences` ONLY (other IDs in `settings` denied)
+//    Access: Authenticated owner only (`request.auth.uid == userId`)
+//    Operations: get, create, update, delete
+//    Allowed Optional Fields (6):
+//      - theme: string enum in ['system', 'dark', 'light']
+//      - defaultInferenceMode: string enum in ['LOCAL_ONLY', 'HYBRID_ALLOWED', 'CLOUD_ONLY']
+//      - cloudFallbackPermitted: bool
+//      - retentionDays: int in [0, 7, 30, 90]
+//      - customPatterns: list (<= 50 items; validated CustomRedactionPattern maps)
+//      - updatedAt: string (<= 64 chars)
+//
+// ---------------------------------------------------------------
+// 3. All Other Paths:
+//    Explicit default deny (`allow read, write: if false;`).
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Verify the request comes from a signed-in Firebase Auth user
+    // (supports Google Sign-In and Firebase Anonymous Auth).
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Verify the signed-in user owns the user-scoped path `{userId}`.
+    function isOwner(userId) {
+      return isAuthenticated() &&
+        userId is string &&
+        userId.size() >= 1 &&
+        userId.size() <= 128 &&
+        request.auth.uid == userId;
+    }
+
+    // Verify embedded `uid` (if ever present) matches the caller on create.
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Verify embedded `uid` (if ever present) is not altered on update.
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Verify all required top-level fields exist on the resulting document.
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Enforce strict field allowlist (blocks extraneous or sensitive fields).
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Ensure specified fields were not modified during an update operation.
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a string value within inclusive [minLen, maxLen] character bounds.
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen;
+    }
+
+    // Validate an optional, nullable string field with an upper length bound.
+    function isOptionalNullableString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Validate an optional, nullable string enum field.
+    function isOptionalNullableEnum(data, field, allowedValues) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field] in allowedValues);
+    }
+
+    // ===============================================================
+    // Domain Validators (Called on BOTH `create` and `update`)
+    // ===============================================================
+
+    // Validate nested `diagnosis` map structure, size limits, and privacy invariants.
+    function isValidDiagnosisMap(diag) {
+      return diag is map &&
+        diag.keys().size() <= 20 &&
+        !diag.keys().hasAny([
+          'originalLog',
+          'redactions',
+          'geminiApiKey',
+          'saveOriginalLogsLocally'
+        ]) &&
+        (!('title' in diag) || isBoundedString(diag.title, 0, 1000)) &&
+        (!('summary' in diag) || isBoundedString(diag.summary, 0, 20000)) &&
+        (!('severity' in diag) || (diag.severity is string && diag.severity in ['critical', 'high', 'medium', 'low', 'info'])) &&
+        (!('category' in diag) || isBoundedString(diag.category, 0, 80)) &&
+        (!('probableCauses' in diag) || (diag.probableCauses is list && diag.probableCauses.size() <= 50)) &&
+        (!('evidence' in diag) || (diag.evidence is list && diag.evidence.size() <= 100)) &&
+        (!('recommendedSteps' in diag) || (diag.recommendedSteps is list && diag.recommendedSteps.size() <= 50)) &&
+        (!('missingContext' in diag) || (diag.missingContext is list && diag.missingContext.size() <= 50)) &&
+        (!('securityFindings' in diag) || (diag.securityFindings is list && diag.securityFindings.size() <= 50)) &&
+        (!('caveats' in diag) || (diag.caveats is list && diag.caveats.size() <= 50)) &&
+        (!('undeterminedRootCause' in diag) || diag.undeterminedRootCause is bool);
+    }
+
+    // Full schema & privacy validator for `/users/{userId}/analyses/{analysisId}`.
+    function isValidAnalysis(data, analysisId) {
+      return hasOnlyAllowedFields([
+          'id',
+          'title',
+          'sanitizedLog',
+          'diagnosis',
+          'severity',
+          'category',
+          'inferenceSource',
+          'modeUsed',
+          'modelName',
+          'elapsedMs',
+          'redactionCount',
+          'userQuestion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'id',
+          'title',
+          'sanitizedLog',
+          'diagnosis',
+          'severity',
+          'category',
+          'inferenceSource',
+          'elapsedMs',
+          'redactionCount',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == analysisId &&
+        isBoundedString(data.title, 1, 300) &&
+        isBoundedString(data.sanitizedLog, 1, 200000) &&
+        isValidDiagnosisMap(data.diagnosis) &&
+        data.severity is string &&
+        data.severity in ['critical', 'high', 'medium', 'low', 'info'] &&
+        isBoundedString(data.category, 1, 80) &&
+        data.inferenceSource is string &&
+        data.inferenceSource in ['ON_DEVICE', 'IN_CLOUD', 'LOCAL_RULES'] &&
+        isOptionalNullableEnum(data, 'modeUsed', ['LOCAL_ONLY', 'HYBRID_ALLOWED', 'CLOUD_ONLY']) &&
+        isOptionalNullableString(data, 'modelName', 120) &&
+        (data.elapsedMs is int || data.elapsedMs is float) &&
+        data.elapsedMs >= 0 &&
+        data.elapsedMs <= 86400000 &&
+        data.redactionCount is int &&
+        data.redactionCount >= 0 &&
+        data.redactionCount <= 1000000 &&
+        isOptionalNullableString(data, 'userQuestion', 2000) &&
+        isBoundedString(data.createdAt, 10, 64) &&
+        isBoundedString(data.updatedAt, 10, 64);
+    }
+
+    // Immutability check for `/users/{userId}/analyses/{analysisId}` updates.
+    function isValidAnalysisUpdate() {
+      return areImmutableFieldsUnchanged(['id', 'createdAt']) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        uidNotModified();
+    }
+
+    // Validate custom redaction pattern entry structure & prevent secret smuggling.
+    function isValidCustomPatternEntry(entry) {
+      return (
+          entry is map &&
+          !entry.keys().hasAny([
+            'geminiApiKey',
+            'originalLog',
+            'redactions',
+            'saveOriginalLogsLocally'
+          ]) &&
+          entry.keys().hasOnly(['id', 'label', 'pattern', 'enabled']) &&
+          (!('id' in entry) || isBoundedString(entry.id, 1, 128)) &&
+          (!('label' in entry) || isBoundedString(entry.label, 1, 300)) &&
+          (!('pattern' in entry) || isBoundedString(entry.pattern, 1, 2000)) &&
+          (!('enabled' in entry) || entry.enabled is bool)
+        ) ||
+        (entry is string && entry.size() <= 2000);
+    }
+
+    // Full schema & privacy validator for `/users/{userId}/settings/preferences`.
+    function isValidPreferences(data) {
+      return hasOnlyAllowedFields([
+          'theme',
+          'defaultInferenceMode',
+          'cloudFallbackPermitted',
+          'retentionDays',
+          'customPatterns',
+          'updatedAt'
+        ]) &&
+        (!('theme' in data) || (data.theme is string && data.theme in ['system', 'dark', 'light'])) &&
+        (!('defaultInferenceMode' in data) || (data.defaultInferenceMode is string && data.defaultInferenceMode in ['LOCAL_ONLY', 'HYBRID_ALLOWED', 'CLOUD_ONLY'])) &&
+        (!('cloudFallbackPermitted' in data) || data.cloudFallbackPermitted is bool) &&
+        (!('retentionDays' in data) || (data.retentionDays is int && data.retentionDays in [0, 7, 30, 90])) &&
+        (!('customPatterns' in data) || (
+          data.customPatterns is list &&
+          data.customPatterns.size() <= 50 &&
+          (data.customPatterns.size() == 0 || isValidCustomPatternEntry(data.customPatterns[0]))
+        )) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    // ===============================================================
+    // User-Scoped Sync Collections
+    // ===============================================================
+
+    match /users/{userId} {
+      // Sanitized diagnosis reports ONLY (never raw logs or redaction mappings)
+      match /analyses/{analysisId} {
+        allow read: if isOwner(userId);
+        allow delete: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          uidUnchanged() &&
+          isValidAnalysis(request.resource.data, analysisId);
+        allow update: if isOwner(userId) &&
+          isValidAnalysis(request.resource.data, analysisId) &&
+          isValidAnalysisUpdate();
+      }
+
+      // Non-sensitive preferences singleton ONLY (never API keys or local-raw flags)
+      match /settings/preferences {
+        allow get: if isOwner(userId);
+        allow delete: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          uidUnchanged() &&
+          isValidPreferences(request.resource.data);
+        allow update: if isOwner(userId) &&
+          uidNotModified() &&
+          isValidPreferences(request.resource.data);
+      }
+    }
+
+    // ===============================================================
+    // Default Deny All Other Paths
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,29 +1,30 @@
 import { useState } from 'react';
 import {
-  AlertCircle,
   Bookmark,
   BookmarkCheck,
   CheckCircle2,
-  Cloud,
   Copy,
-  Cpu,
   Download,
-  Lock,
+  MoreHorizontal,
   Plus,
   Shield,
   Trash2,
 } from 'lucide-react';
 import {
   ConfidenceLevel,
-  InferenceSource,
   StepPriority,
   type AnalysisResult,
+  type RedactionRecord,
 } from '../../core/domain/types';
-import { tokenizeEvidenceLine } from '../../processing/parser/evidenceHighlighter';
+import { Alert } from '../../components/feedback/Alert';
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { Drawer } from '../../components/ui/Drawer';
+import { LogViewer } from '../../components/ui/LogViewer';
 import {
-  SeverityText,
+  InferenceSourceBadge,
+  SeverityBadge,
   formatInferenceSource,
   formatRelativeOrDate,
 } from '../../components/ui/SeverityLabel';
@@ -31,6 +32,7 @@ import {
 interface DiagnosisReportScreenProps {
   result: AnalysisResult;
   sanitizedLog: string;
+  savedRedactions?: RedactionRecord[];
   createdAt?: string;
   isSaved: boolean;
   onSave: () => void;
@@ -46,7 +48,7 @@ function formatPriorityLabel(priority: StepPriority): string {
     case StepPriority.IMMEDIATE:
       return 'Immediate';
     case StepPriority.HIGH:
-      return 'High priority';
+      return 'High';
     case StepPriority.MEDIUM:
       return 'Medium';
     case StepPriority.LOW:
@@ -96,74 +98,14 @@ function ConfidenceIndicator({ confidence }: { confidence: ConfidenceLevel }) {
           />
         ))}
       </span>
-      <span className={`font-medium ${textColor}`}>{formatConfidenceLabel(confidence)}</span>
+      <span className={`font-semibold ${textColor}`}>{formatConfidenceLabel(confidence)}</span>
     </span>
-  );
-}
-
-function InferenceSourceLabel({ source }: { source: InferenceSource }) {
-  const Icon =
-    source === InferenceSource.ON_DEVICE
-      ? Cpu
-      : source === InferenceSource.IN_CLOUD
-        ? Cloud
-        : Lock;
-
-  return (
-    <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-primary)] whitespace-nowrap">
-      <Icon
-        className={`w-3.5 h-3.5 shrink-0 ${
-          source === InferenceSource.IN_CLOUD
-            ? 'text-amber-600 dark:text-amber-400'
-            : 'text-[#0e7c66] dark:text-[#259d84]'
-        }`}
-        aria-hidden="true"
-      />
-      <span>{formatInferenceSource(source)}</span>
-    </span>
-  );
-}
-
-function HighlightedLogLine({ text }: { text: string }) {
-  const tokens = tokenizeEvidenceLine(text);
-  return (
-    <>
-      {tokens.map((token, index) => {
-        if (token.kind === 'redacted') {
-          return (
-            <mark
-              key={index}
-              className="bg-amber-500/12 text-amber-700 dark:text-amber-300 px-1 rounded-[2px]"
-            >
-              {token.text}
-            </mark>
-          );
-        }
-        if (token.kind === 'error') {
-          return (
-            <span
-              key={index}
-              className="bg-red-500/12 text-red-700 dark:text-red-300 px-1 rounded-[2px] font-medium"
-            >
-              {token.text}
-            </span>
-          );
-        }
-        if (token.kind === 'warn') {
-          return (
-            <span key={index} className="text-amber-700 dark:text-amber-400 font-medium">
-              {token.text}
-            </span>
-          );
-        }
-        return <span key={index}>{token.text}</span>;
-      })}
-    </>
   );
 }
 
 export function DiagnosisReportScreen({
   result,
+  savedRedactions = [],
   createdAt,
   isSaved,
   onSave,
@@ -173,297 +115,262 @@ export function DiagnosisReportScreen({
   onExportMarkdown,
   onDelete,
 }: DiagnosisReportScreenProps) {
+  const [actionsDrawerOpen, setActionsDrawerOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const { diagnosis } = result;
 
-  const primaryCause = diagnosis.probableCauses[0];
   const totalRedacted = diagnosis.securityFindings.reduce((acc, s) => acc + s.redactedCount, 0);
   const totalDetected = diagnosis.securityFindings.reduce((acc, s) => acc + s.count, 0);
   const analyzedTimestamp = createdAt || new Date().toISOString();
+  const activeModelLabel = result.modelName || 'logan-deterministic-rules-v1';
 
   return (
-    <article className="space-y-9" aria-label="Diagnosis report">
-      {/* 1 & 2. Five-second brief: Severity, category, clear summary, top cause & inference source */}
-      <header className="space-y-5">
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--text-secondary)]">
-              <SeverityText severity={diagnosis.severity} />
-              <span aria-hidden="true">·</span>
-              <span className="font-medium text-[var(--text-primary)]">{diagnosis.category}</span>
-              {totalDetected > 0 && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-[var(--text-muted)] tabular-nums">
-                    {totalRedacted} redacted
-                  </span>
-                </>
-              )}
-              {result.isSampleData && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-amber-700 dark:text-amber-400 font-medium">
-                    Sample preview
-                  </span>
-                </>
-              )}
-            </div>
+    <article className="space-y-8" aria-label="Technical diagnosis report">
+      {result.isSampleData && (
+        <Alert tone="warning" title="Sample diagnostic report">
+          This report displays sample preview data rather than live model inference.
+        </Alert>
+      )}
 
-            <InferenceSourceLabel source={result.inferenceSource} />
+      {/* 1. Executive Summary & 2. Severity, Category, Source & Model */}
+      <header className="space-y-4 pb-6 border-b border-[var(--border-subtle)]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <SeverityBadge severity={diagnosis.severity} />
+            <Badge tone="neutral">{diagnosis.category}</Badge>
+            <InferenceSourceBadge
+              source={result.inferenceSource}
+              localEngine={result.localEngine}
+              modelName={result.modelName}
+            />
+            {result.modelName && (
+              <Badge tone="neutral" mono className="hidden sm:inline-flex">
+                {result.modelName}
+              </Badge>
+            )}
           </div>
 
-          <h1 className="font-display text-xl sm:text-[26px] font-semibold tracking-[-0.02em] text-balance leading-tight">
+          <button
+            type="button"
+            onClick={() => setActionsDrawerOpen(true)}
+            aria-label="Export and report actions"
+            className="md:hidden min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+          >
+            <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          <h1 className="font-display text-xl sm:text-2xl font-semibold text-balance leading-snug">
             {diagnosis.title}
           </h1>
-
-          <p className="text-sm sm:text-[15px] leading-relaxed text-[var(--text-secondary)]">
+          <p className="text-sm sm:text-[15px] leading-relaxed text-[var(--text-secondary)] max-w-3xl">
             {diagnosis.summary}
           </p>
         </div>
 
-        {/* 5-second glanceable diagnostic strip */}
-        <dl className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] gap-x-6 gap-y-3 py-3.5 border-y border-[var(--border-subtle)] text-xs">
-          <div className="min-w-0 col-span-2 sm:col-span-1">
-            <dt className="text-[var(--text-muted)]">Most probable cause</dt>
-            <dd className="mt-1 font-medium text-[var(--text-primary)] leading-snug">
-              {diagnosis.undeterminedRootCause
-                ? 'Undetermined from excerpt'
-                : primaryCause?.title ?? 'See root causes'}
-            </dd>
-          </div>
-
-          <div className="min-w-0">
-            <dt className="text-[var(--text-muted)]">Confidence</dt>
-            <dd className="mt-1">
-              {primaryCause ? (
-                <ConfidenceIndicator confidence={primaryCause.confidence} />
-              ) : (
-                <span className="text-[var(--text-muted)]">—</span>
-              )}
-            </dd>
-          </div>
-
-          <div className="min-w-0">
-            <dt className="text-[var(--text-muted)]">Inference source</dt>
-            <dd className="mt-1">
-              <InferenceSourceLabel source={result.inferenceSource} />
-            </dd>
-          </div>
-        </dl>
-
-        {/* Report actions */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        {/* Desktop primary & secondary actions */}
+        <div className="hidden md:flex flex-wrap items-center justify-between gap-3 pt-1">
           <div className="flex items-center gap-2">
             <Button
               size="md"
               variant={isSaved ? 'secondary' : 'primary'}
               onClick={onSave}
               disabled={isSaved}
-              className="flex-1 sm:flex-none disabled:opacity-75"
             >
               {isSaved ? (
                 <>
-                  <BookmarkCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  <BookmarkCheck className="w-4 h-4" aria-hidden="true" />
                   <span>Saved locally</span>
                 </>
               ) : (
                 <>
-                  <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Bookmark className="w-4 h-4" aria-hidden="true" />
                   <span>Save analysis</span>
                 </>
               )}
             </Button>
-            <Button
-              variant="secondary"
-              size="md"
-              onClick={onAnalyzeAnother}
-              className="flex-1 sm:flex-none"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <Button variant="secondary" size="md" onClick={onAnalyzeAnother}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
               <span>Analyze another log</span>
             </Button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex items-center gap-1.5">
             <Button variant="ghost" size="sm" onClick={onCopyDiagnosis}>
               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Copy</span>
+              <span>Copy diagnosis</span>
             </Button>
-            <Button variant="ghost" size="sm" onClick={onExportMarkdown}>
+            <Button variant="ghost" size="sm" onClick={() => setActionsDrawerOpen(true)}>
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>.md</span>
-            </Button>
-            <Button variant="ghost" size="sm" onClick={onExportJson}>
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>.json</span>
+              <span>Export sanitized report</span>
             </Button>
             {onDelete && (
-              <Button variant="ghost" size="sm" onClick={() => setConfirmDeleteOpen(true)}>
-                <Trash2 className="w-3.5 h-3.5 text-red-600 dark:text-red-400" aria-hidden="true" />
-                <span className="text-red-600 dark:text-red-400">Delete</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setConfirmDeleteOpen(true)}
+                className="text-red-600 dark:text-red-400 hover:text-red-700"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Delete analysis</span>
               </Button>
             )}
           </div>
         </div>
       </header>
 
-      {/* 3 & 5. Most probable root cause + confidence indicators */}
+      {diagnosis.undeterminedRootCause && (
+        <Alert tone="warning" title="Root cause not conclusively proven from excerpt">
+          The submitted log lines do not contain a definitive failure signature on their own. Treat the explanations below as hypotheses and review the missing context section.
+        </Alert>
+      )}
+
+      {/* 3. Probable Root Causes */}
       <section aria-labelledby="probable-causes-heading" className="space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="probable-causes-heading" className="text-sm font-medium text-[var(--text-primary)]">
-            Probable root cause
+        <div className="flex items-baseline justify-between gap-2">
+          <h2
+            id="probable-causes-heading"
+            className="text-sm font-semibold text-[var(--text-primary)]"
+          >
+            Probable root causes
           </h2>
           <span className="text-xs text-[var(--text-muted)]">
-            Inferred hypotheses · Separated from observed evidence
+            Distinguishes confirmed observations from hypotheses
           </span>
         </div>
 
-        {diagnosis.undeterminedRootCause && (
-          <div className="py-2.5 flex items-start gap-2 text-xs text-amber-700 dark:text-amber-400 border-t border-[var(--border-subtle)]">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-            <span className="leading-relaxed">
-              Root cause could not be conclusively established from this log excerpt alone. Review Missing diagnostic information below.
-            </span>
-          </div>
-        )}
-
-        <div className="border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
-          {diagnosis.probableCauses.map((cause, idx) => (
-            <div key={idx} className="py-3.5 space-y-1.5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-4">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-                  <h3 className="text-[13px] sm:text-sm font-medium text-[var(--text-primary)]">
-                    {cause.title}
-                  </h3>
-                  {idx === 0 && !diagnosis.undeterminedRootCause && (
-                    <span className="text-[11px] font-medium text-[#0e7c66] dark:text-[#259d84]">
-                      Most probable
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0 text-xs text-[var(--text-muted)]">
-                  <span>{cause.isHypothesis ? 'Hypothesis' : 'Observed'}</span>
-                  <span aria-hidden="true">·</span>
+        {diagnosis.probableCauses.length === 0 ? (
+          <p className="text-sm text-[var(--text-secondary)]">
+            No specific root cause explanations could be derived from this log snippet.
+          </p>
+        ) : (
+          <div className="border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+            {diagnosis.probableCauses.map((cause, idx) => (
+              <div key={idx} className="py-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                      {cause.title}
+                    </h3>
+                    <Badge tone={cause.isHypothesis ? 'warning' : 'accent'}>
+                      {cause.isHypothesis ? 'Hypothesis' : 'Confirmed observation'}
+                    </Badge>
+                    {cause.evidenceLines && cause.evidenceLines.length > 0 && (
+                      <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">
+                        {cause.evidenceLines.map((ln) => `L${ln}`).join(', ')}
+                      </span>
+                    )}
+                  </div>
                   <ConfidenceIndicator confidence={cause.confidence} />
                 </div>
+                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                  {cause.explanation}
+                </p>
               </div>
-
-              <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-relaxed">
-                {cause.explanation}
-              </p>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
-      {/* 4. Supporting log evidence (Monospace, subtle highlighting, minimal containers) */}
+      {/* 4. Supporting Evidence */}
       <section aria-labelledby="evidence-heading" className="space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="evidence-heading" className="text-sm font-medium text-[var(--text-primary)]">
-            Supporting log evidence
-          </h2>
-          <span className="text-xs text-[var(--text-muted)]">
-            Verbatim sanitized excerpts · Source lines preserved
-          </span>
-        </div>
+        <h2 id="evidence-heading" className="text-sm font-semibold text-[var(--text-primary)]">
+          Supporting evidence
+        </h2>
 
-        <div className="border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
-          {diagnosis.evidence.map((ev, idx) => {
-            const excerptLines = ev.excerpt.split('\n');
-            return (
-              <div key={idx} className="py-3.5 space-y-2">
-                <div className="flex items-baseline justify-between gap-3 text-xs">
-                  <span className="text-[var(--text-secondary)]">{ev.explanation}</span>
-                  <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
+        {diagnosis.evidence.length === 0 ? (
+          <p className="text-sm text-[var(--text-secondary)]">
+            No specific log excerpts were cited for this diagnosis.
+          </p>
+        ) : (
+          <div className="space-y-4">
+            {diagnosis.evidence.map((ev, idx) => (
+              <div key={idx} className="space-y-2">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="text-xs sm:text-sm text-[var(--text-secondary)] leading-snug">
+                    {ev.explanation}
+                  </span>
+                  <Badge tone="neutral" mono>
                     {ev.startLine === ev.endLine
                       ? `L${ev.startLine}`
                       : `L${ev.startLine}–L${ev.endLine}`}
-                  </span>
+                  </Badge>
                 </div>
 
-                <div className="rounded-md bg-[var(--bg-surface)] px-3 py-2.5 overflow-x-auto log-scroll">
-                  <table className="w-full border-collapse font-mono text-xs leading-relaxed">
-                    <tbody>
-                      {excerptLines.map((lineText, offset) => {
-                        const lineNum = ev.startLine + offset;
-                        return (
-                          <tr key={offset} className="align-top">
-                            <td className="w-7 pr-3 text-right select-none text-[11px] text-[var(--text-muted)] tabular-nums whitespace-nowrap">
-                              {lineNum}
-                            </td>
-                            <td className="text-[var(--text-primary)] whitespace-pre-wrap [overflow-wrap:anywhere]">
-                              <HighlightedLogLine text={lineText} />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                <LogViewer
+                  content={ev.excerpt}
+                  startLineNumber={ev.startLine}
+                  maxHeightClass="max-h-[260px]"
+                  wrapLines
+                />
               </div>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
-      {/* 6. Prioritized recommendations */}
+      {/* 5. Recommended Actions */}
       <section aria-labelledby="actions-heading" className="space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="actions-heading" className="text-sm font-medium text-[var(--text-primary)]">
-            Prioritized recommendations
-          </h2>
-          <span className="text-xs text-[var(--text-muted)]">
-            Ordered by impact
-          </span>
-        </div>
+        <h2 id="actions-heading" className="text-sm font-semibold text-[var(--text-primary)]">
+          Recommended actions
+        </h2>
 
-        <ol className="border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
-          {diagnosis.recommendedSteps.map((step, idx) => (
-            <li key={idx} className="py-3.5 flex items-start gap-3">
-              <span className="font-mono text-xs text-[var(--text-muted)] pt-0.5 shrink-0 tabular-nums w-5">
-                {String(idx + 1).padStart(2, '0')}
-              </span>
-              <div className="space-y-1 min-w-0 flex-1">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-0.5 sm:gap-3">
-                  <span className="text-[13px] sm:text-sm font-medium text-[var(--text-primary)]">
-                    {step.title}
-                  </span>
-                  <span
-                    className={`text-xs font-medium whitespace-nowrap shrink-0 ${
-                      step.priority === StepPriority.IMMEDIATE
-                        ? 'text-red-600 dark:text-red-400'
-                        : step.priority === StepPriority.HIGH
-                          ? 'text-amber-700 dark:text-amber-400'
-                          : 'text-[var(--text-muted)]'
-                    }`}
-                  >
-                    {formatPriorityLabel(step.priority)}
-                  </span>
+        {diagnosis.recommendedSteps.length === 0 ? (
+          <p className="text-sm text-[var(--text-secondary)]">
+            No prioritized troubleshooting steps were generated.
+          </p>
+        ) : (
+          <ol className="border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+            {diagnosis.recommendedSteps.map((step, idx) => (
+              <li key={idx} className="py-3.5 flex items-start gap-3.5">
+                <span className="w-6 h-6 rounded bg-[var(--bg-elevated)] font-mono text-xs font-semibold text-[var(--text-primary)] flex items-center justify-center shrink-0 tabular-nums mt-0.5">
+                  {idx + 1}
+                </span>
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">
+                      {step.title}
+                    </span>
+                    <Badge
+                      tone={
+                        step.priority === StepPriority.IMMEDIATE
+                          ? 'danger'
+                          : step.priority === StepPriority.HIGH
+                            ? 'warning'
+                            : 'neutral'
+                      }
+                    >
+                      {formatPriorityLabel(step.priority)}
+                    </Badge>
+                  </div>
+                  <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                    {step.explanation}
+                  </p>
                 </div>
-                <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-relaxed">
-                  {step.explanation}
-                </p>
-              </div>
-            </li>
-          ))}
-        </ol>
+              </li>
+            ))}
+          </ol>
+        )}
       </section>
 
-      {/* 7. Missing diagnostic information & Security audit */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+      {/* 6. Missing Context & 7. Security Findings (Responsive 2-column grid on desktop) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-1">
         <section aria-labelledby="missing-context-heading" className="space-y-2.5">
-          <h2 id="missing-context-heading" className="text-sm font-medium text-[var(--text-primary)]">
-            Missing diagnostic information
+          <h2
+            id="missing-context-heading"
+            className="text-sm font-semibold text-[var(--text-primary)]"
+          >
+            Missing context
           </h2>
           {diagnosis.missingContext.length === 0 ? (
-            <p className="text-xs sm:text-[13px] text-[var(--text-secondary)]">
-              Sufficient context was present in this log excerpt.
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+              Sufficient context was present in the analyzed log excerpt.
             </p>
           ) : (
-            <ul className="border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] text-xs sm:text-[13px] text-[var(--text-secondary)]">
+            <ul className="border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] text-xs sm:text-sm text-[var(--text-secondary)]">
               {diagnosis.missingContext.map((item, idx) => (
-                <li key={idx} className="py-2 leading-relaxed">
+                <li key={idx} className="py-2.5 leading-relaxed">
                   {item}
                 </li>
               ))}
@@ -472,26 +379,33 @@ export function DiagnosisReportScreen({
         </section>
 
         <section aria-labelledby="security-findings-heading" className="space-y-2.5">
-          <h2 id="security-findings-heading" className="text-sm font-medium text-[var(--text-primary)]">
-            Redaction audit
+          <h2
+            id="security-findings-heading"
+            className="text-sm font-semibold text-[var(--text-primary)]"
+          >
+            Security findings
           </h2>
           {diagnosis.securityFindings.length === 0 ? (
-            <div className="flex items-center gap-2 py-2 border-t border-[var(--border-subtle)] text-xs sm:text-[13px] text-[var(--text-secondary)]">
+            <div className="flex items-center gap-2 text-xs sm:text-sm text-[var(--text-secondary)] pt-1">
               <CheckCircle2
-                className="w-3.5 h-3.5 text-[#0e7c66] dark:text-[#259d84] shrink-0"
+                className="w-4 h-4 text-[#0e7c66] dark:text-[#259d84] shrink-0"
                 aria-hidden="true"
               />
-              <span>No sensitive tokens flagged during local scan.</span>
+              <span>No potential exposures flagged during local scan.</span>
             </div>
           ) : (
             <div className="space-y-2">
-              <div className="flex items-center gap-2 text-xs sm:text-[13px] text-[var(--text-primary)]">
-                <Shield className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-[var(--text-primary)]">
+                <Shield
+                  className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0"
+                  aria-hidden="true"
+                />
                 <span>
-                  {totalRedacted} of {totalDetected} detected exposure{totalDetected === 1 ? '' : 's'} redacted
+                  {totalRedacted} of {totalDetected} potential exposure
+                  {totalDetected === 1 ? '' : 's'} masked locally
                 </span>
               </div>
-              <ul className="border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
+              <ul className="border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] text-xs sm:text-sm text-[var(--text-secondary)]">
                 {diagnosis.securityFindings.map((sf, idx) => (
                   <li key={idx} className="flex items-center justify-between py-2">
                     <span>{sf.category}</span>
@@ -501,51 +415,154 @@ export function DiagnosisReportScreen({
                   </li>
                 ))}
               </ul>
+              {savedRedactions.length > 0 && (
+                <p className="text-[11px] text-[var(--text-muted)] font-mono">
+                  Placeholders: {savedRedactions.slice(0, 4).map((r) => r.placeholder).join(', ')}
+                  {savedRedactions.length > 4 ? ` (+${savedRedactions.length - 4} more)` : ''}
+                </p>
+              )}
             </div>
           )}
         </section>
       </div>
 
-      {/* 8. Actual AI inference source & execution metadata */}
+      {/* 8. Analysis Metadata */}
       <section
-        aria-labelledby="metadata-heading"
-        className="pt-6 border-t border-[var(--border-subtle)] space-y-3"
+        aria-labelledby="analysis-metadata-heading"
+        className="pt-5 border-t border-[var(--border-subtle)] space-y-3"
       >
-        <h2 id="metadata-heading" className="text-sm font-medium text-[var(--text-primary)]">
-          Inference source & execution details
+        <h2
+          id="analysis-metadata-heading"
+          className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+        >
+          Analysis metadata
         </h2>
-        <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
-          <div className="min-w-0">
-            <dt className="text-[var(--text-muted)]">Actual inference</dt>
-            <dd className="mt-1">
-              <InferenceSourceLabel source={result.inferenceSource} />
+        <dl className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
+          <div>
+            <dt className="text-[var(--text-muted)]">Timestamp</dt>
+            <dd className="mt-0.5 text-[var(--text-primary)] tabular-nums">
+              {formatRelativeOrDate(analyzedTimestamp)}
             </dd>
           </div>
-          <div className="min-w-0">
+          <div>
+            <dt className="text-[var(--text-muted)]">Inference source</dt>
+            <dd className="mt-0.5 font-medium text-[var(--text-primary)]">
+              {formatInferenceSource(
+                result.inferenceSource,
+                result.localEngine,
+                result.modelName
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[var(--text-muted)]">Elapsed time</dt>
+            <dd className="mt-0.5 font-mono text-[var(--text-primary)] tabular-nums">
+              {result.elapsedMs} ms
+            </dd>
+          </div>
+          <div>
             <dt className="text-[var(--text-muted)]">Execution mode</dt>
-            <dd className="mt-1 font-mono text-[var(--text-primary)] truncate">
-              {result.modeUsed}
-            </dd>
+            <dd className="mt-0.5 font-mono text-[var(--text-primary)]">{result.modeUsed}</dd>
           </div>
-          <div className="min-w-0">
-            <dt className="text-[var(--text-muted)]">Model / Engine</dt>
-            <dd className="mt-1 font-mono text-[var(--text-primary)] [overflow-wrap:anywhere]">
-              {result.modelName || 'logan-deterministic-rules-v1'}
-            </dd>
-          </div>
-          <div className="min-w-0">
-            <dt className="text-[var(--text-muted)]">Analyzed</dt>
-            <dd className="mt-1 text-[var(--text-primary)] tabular-nums">
-              {formatRelativeOrDate(analyzedTimestamp)} · {result.elapsedMs} ms
+          <div className="col-span-2 sm:col-span-1">
+            <dt className="text-[var(--text-muted)]">Model identifier</dt>
+            <dd className="mt-0.5 font-mono text-[var(--text-primary)] break-all">
+              {activeModelLabel}
             </dd>
           </div>
         </dl>
+
         {(diagnosis.caveats.length > 0 || result.caveatNotice) && (
-          <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+          <p className="text-xs text-[var(--text-muted)] leading-relaxed pt-1">
             {result.caveatNotice || diagnosis.caveats.join(' ')}
           </p>
         )}
       </section>
+
+      {/* Mobile sticky bottom action bar */}
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] flex items-center gap-2">
+        <Button
+          size="md"
+          variant={isSaved ? 'secondary' : 'primary'}
+          onClick={onSave}
+          disabled={isSaved}
+          className="flex-1"
+        >
+          {isSaved ? (
+            <>
+              <BookmarkCheck className="w-4 h-4" aria-hidden="true" />
+              <span>Saved</span>
+            </>
+          ) : (
+            <>
+              <Bookmark className="w-4 h-4" aria-hidden="true" />
+              <span>Save analysis</span>
+            </>
+          )}
+        </Button>
+        <Button variant="secondary" size="md" onClick={onAnalyzeAnother} className="flex-1">
+          <Plus className="w-4 h-4" aria-hidden="true" />
+          <span>Analyze another log</span>
+        </Button>
+      </div>
+
+      <Drawer
+        open={actionsDrawerOpen}
+        title="Export sanitized report"
+        onClose={() => setActionsDrawerOpen(false)}
+      >
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => {
+              setActionsDrawerOpen(false);
+              onCopyDiagnosis();
+            }}
+            className="w-full min-h-[46px] px-3.5 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center gap-3 text-xs sm:text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer transition-colors"
+          >
+            <Copy className="w-4 h-4 text-[var(--text-secondary)]" aria-hidden="true" />
+            <span>Copy diagnosis (Markdown)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActionsDrawerOpen(false);
+              onExportMarkdown();
+            }}
+            className="w-full min-h-[46px] px-3.5 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center gap-3 text-xs sm:text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer transition-colors"
+          >
+            <Download className="w-4 h-4 text-[var(--text-secondary)]" aria-hidden="true" />
+            <span>Export sanitized report (.md)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActionsDrawerOpen(false);
+              onExportJson();
+            }}
+            className="w-full min-h-[46px] px-3.5 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center gap-3 text-xs sm:text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer transition-colors"
+          >
+            <Download className="w-4 h-4 text-[var(--text-secondary)]" aria-hidden="true" />
+            <span>Export structured report (.json)</span>
+          </button>
+
+          {onDelete && (
+            <button
+              type="button"
+              onClick={() => {
+                setActionsDrawerOpen(false);
+                setConfirmDeleteOpen(true);
+              }}
+              className="w-full min-h-[46px] px-3.5 rounded-md bg-red-500/10 border border-red-500/20 flex items-center gap-3 text-xs sm:text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-500/15 cursor-pointer transition-colors"
+            >
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
+              <span>Delete analysis</span>
+            </button>
+          )}
+        </div>
+      </Drawer>
 
       <ConfirmDialog
         open={confirmDeleteOpen}

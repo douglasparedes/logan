@@ -55,6 +55,13 @@ export function validateStructuredDiagnosis(raw: unknown): ValidationResult {
       if (typeof c.confidence !== 'string' || !VALID_CONFIDENCE.has(c.confidence)) {
         errors.push(`probableCauses[${idx}].confidence is invalid.`);
       }
+      if (
+        c.evidenceLines !== undefined &&
+        (!Array.isArray(c.evidenceLines) ||
+          !c.evidenceLines.every((ln) => typeof ln === 'number' && Number.isInteger(ln) && ln >= 1))
+      ) {
+        errors.push(`probableCauses[${idx}].evidenceLines must be an array of positive integers.`);
+      }
     });
   }
 
@@ -72,6 +79,9 @@ export function validateStructuredDiagnosis(raw: unknown): ValidationResult {
       }
       if (typeof e.endLine !== 'number' || e.endLine < (e.startLine as number)) {
         errors.push(`evidence[${idx}].endLine must be >= startLine.`);
+      }
+      if (typeof e.explanation !== 'string' || !e.explanation.trim()) {
+        errors.push(`evidence[${idx}].explanation must be a non-empty string.`);
       }
       if (typeof e.excerpt !== 'string') {
         errors.push(`evidence[${idx}].excerpt must be a string.`);
@@ -91,20 +101,29 @@ export function validateStructuredDiagnosis(raw: unknown): ValidationResult {
       if (typeof s.title !== 'string' || !s.title.trim()) {
         errors.push(`recommendedSteps[${idx}].title must be a non-empty string.`);
       }
+      if (typeof s.explanation !== 'string' || !s.explanation.trim()) {
+        errors.push(`recommendedSteps[${idx}].explanation must be a non-empty string.`);
+      }
       if (typeof s.priority !== 'string' || !VALID_PRIORITIES.has(s.priority)) {
         errors.push(`recommendedSteps[${idx}].priority is invalid.`);
       }
     });
   }
 
-  if (!Array.isArray(obj.missingContext)) {
+  if (
+    !Array.isArray(obj.missingContext) ||
+    !obj.missingContext.every((item) => typeof item === 'string')
+  ) {
     errors.push('"missingContext" must be an array of strings.');
   }
   if (!Array.isArray(obj.securityFindings)) {
     errors.push('"securityFindings" must be an array.');
   }
-  if (!Array.isArray(obj.caveats)) {
-    errors.push('"caveats" must be an array.');
+  if (
+    !Array.isArray(obj.caveats) ||
+    !obj.caveats.every((item) => typeof item === 'string')
+  ) {
+    errors.push('"caveats" must be an array of strings.');
   }
 
   if (errors.length > 0) {

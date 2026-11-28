@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<defaultsMap>
+    <entry>
+        <key>ai_cloud_model_name</key>
+        <value>gemini-3-flash-preview</value>
+    </entry>
+    <entry>
+        <key>ai_temperature</key>
+        <value>0.2</value>
+    </entry>
+    <entry>
+        <key>ai_max_on_device_log_chars</key>
+        <value>3500</value>
+    </entry>
+    <entry>
+        <key>ai_max_cloud_log_chars</key>
+        <value>28000</value>
+    </entry>
+    <entry>
+        <key>ai_hybrid_mode_enabled</key>
+        <value>true</value>
+    </entry>
+    <entry>
+        <key>ai_prompt_guidance</key>
+        <value></value>
+    </entry>
+</defaultsMap>

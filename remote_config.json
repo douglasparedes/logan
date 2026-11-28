@@ -1,0 +1,47 @@
+{
+  "parameters": {
+    "ai_cloud_model_name": {
+      "defaultValue": {
+        "value": "gemini-3-flash-preview"
+      },
+      "description": "Currently supported Gemini 3+ model identifier used by Firebase AI Logic cloud/hybrid fallback.",
+      "valueType": "STRING"
+    },
+    "ai_temperature": {
+      "defaultValue": {
+        "value": "0.2"
+      },
+      "description": "Sampling temperature for structured log diagnosis JSON output.",
+      "valueType": "NUMBER"
+    },
+    "ai_max_on_device_log_chars": {
+      "defaultValue": {
+        "value": "3500"
+      },
+      "description": "Maximum character budget for line-numbered log windows sent to on-device Gemini Nano (4K token window).",
+      "valueType": "NUMBER"
+    },
+    "ai_max_cloud_log_chars": {
+      "defaultValue": {
+        "value": "28000"
+      },
+      "description": "Maximum character budget for line-numbered sanitized log windows sent to cloud Gemini.",
+      "valueType": "NUMBER"
+    },
+    "ai_hybrid_mode_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Remote kill-switch / feature flag enabling Firebase AI Logic hybrid & cloud fallback.",
+      "valueType": "BOOLEAN"
+    },
+    "ai_prompt_guidance": {
+      "defaultValue": {
+        "value": ""
+      },
+      "description": "Optional remote system prompt guidance appended without publishing a client update.",
+      "valueType": "STRING"
+    }
+  },
+  "conditions": []
+}

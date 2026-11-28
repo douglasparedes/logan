@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_APP_SETTINGS,
+  DEFAULT_REMOTE_AI_CONFIG,
   InferenceMode,
-  InferenceSource,
   isAiConfigured,
   type AnalysisResult,
   type AppSettings,
+  type FirebaseEcosystemStatus,
+  type InferenceSource,
+  type LocalAiEngine,
   type LogPreprocessingMetadata,
   type RedactionRecord,
   type RedactionResult,
@@ -15,24 +18,45 @@ import {
 } from '../core/domain/types';
 import { LoganAIError, type AIErrorCode } from '../core/interfaces/ai';
 import type { StorageStats } from '../core/interfaces/storage';
-import { loganAI } from '../ai/orchestration/loganAIService';
-import type { LocalModelDownloadProgress } from '../platform/native-ai/nativeContract';
 import {
-  applyRedactions,
-  detectSensitiveData,
-  parseLogContent,
-  summarizeSecurityFindings,
-} from '../processing';
-import { getAnalysisRepository } from '../storage/repositories';
+  appendManualRedactionAndRecompute,
+  buildSavedAnalysisBundle,
+  hydrateSavedAnalysisRecord,
+  mergePulledCloudHistory,
+  updateFindingAndRecompute,
+} from '../core/services/analysisWorkflowService';
 import {
   buildAllSanitizedHistoryExport,
   buildSanitizedExportPayload,
   formatDiagnosisAsMarkdown,
   triggerFileDownload,
 } from '../core/services/exportService';
+import { loganAI } from '../ai/orchestration/loganAIService';
+import {
+  configureFirebaseRuntime,
+  deleteSanitizedAnalysisFromFirestore,
+  getFirebaseEcosystemStatus,
+  pullSafePreferencesFromFirestore,
+  pullSanitizedAnalysesFromFirestore,
+  signInAnonymouslyToFirebase,
+  signInWithGoogleToFirebase,
+  signOutFromFirebase,
+  subscribeToFirebaseAuth,
+  syncSafePreferencesToFirestore,
+  syncSanitizedAnalysisToFirestore,
+} from '../firebase/firebaseClient';
+import type { LocalModelDownloadProgress } from '../platform/native-ai/nativeContract';
+import {
+  buildCloudSafeLog,
+  runLocalScanJob,
+  summarizeSecurityFindings,
+  type ScanStageId,
+} from '../processing';
+import { getAnalysisRepository } from '../storage/repositories';
 import type { AppRoute } from './routes';
 import { AppShell } from '../components/layout/AppShell';
-import { ToastBanner, type ToastMessage } from '../components/ui/Toast';
+import { LoadingState } from '../components/feedback/LoadingState';
+import { ToastBanner, type ToastMessage } from '../components/feedback/Toast';
 import { OnboardingScreen } from '../features/onboarding/OnboardingScreen';
 import { DashboardScreen } from '../features/dashboard/DashboardScreen';
 import { LogInputScreen } from '../features/log-input/LogInputScreen';
@@ -40,13 +64,27 @@ import {
   SecurityScanScreen,
   type ScanStageState,
 } from '../features/security-scan/SecurityScanScreen';
-import { RedactionReviewScreen } from '../features/redaction/RedactionReviewScreen';
 import { DiagnosisConfigScreen } from '../features/diagnosis/DiagnosisConfigScreen';
 import { AnalysisProgressScreen } from '../features/diagnosis/AnalysisProgressScreen';
-import { DiagnosisReportScreen } from '../features/diagnosis/DiagnosisReportScreen';
-import { HistoryScreen } from '../features/history/HistoryScreen';
-import { SettingsScreen } from '../features/settings/SettingsScreen';
 import { AiSetupScreen } from '../features/ai-setup/AiSetupScreen';
+
+// Lazy-loaded heavy routes for fast initial load
+const RedactionReviewScreen = lazy(() =>
+  import('../features/redaction/RedactionReviewScreen').then((m) => ({
+    default: m.RedactionReviewScreen,
+  }))
+);
+const DiagnosisReportScreen = lazy(() =>
+  import('../features/diagnosis/DiagnosisReportScreen').then((m) => ({
+    default: m.DiagnosisReportScreen,
+  }))
+);
+const HistoryScreen = lazy(() =>
+  import('../features/history/HistoryScreen').then((m) => ({ default: m.HistoryScreen }))
+);
+const SettingsScreen = lazy(() =>
+  import('../features/settings/SettingsScreen').then((m) => ({ default: m.SettingsScreen }))
+);
 
 const INITIAL_SCAN_STAGES: ScanStageState[] = [
   { id: 'reading', label: 'Reading log content', status: 'pending' },
@@ -55,9 +93,17 @@ const INITIAL_SCAN_STAGES: ScanStageState[] = [
   { id: 'sanitizing', label: 'Preparing sanitized content', status: 'pending' },
 ];
 
-function nextTick(): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, 16));
-}
+const STAGE_ORDER: ScanStageId[] = ['reading', 'structure', 'secrets', 'sanitizing'];
+
+const INITIAL_FIREBASE_STATUS: FirebaseEcosystemStatus = {
+  configured: false,
+  projectId: null,
+  appCheckReady: false,
+  appCheckDebugMode: false,
+  remoteConfig: { ...DEFAULT_REMOTE_AI_CONFIG },
+  authUser: null,
+  firestoreAvailable: false,
+};
 
 export default function App() {
   const repo = useMemo(() => getAnalysisRepository(), []);
@@ -66,6 +112,8 @@ export default function App() {
   const [route, setRoute] = useState<AppRoute>('dashboard');
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
+  const [firebaseStatus, setFirebaseStatus] =
+    useState<FirebaseEcosystemStatus>(INITIAL_FIREBASE_STATUS);
   const [analyses, setAnalyses] = useState<SavedAnalysis[]>([]);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
 
@@ -77,12 +125,19 @@ export default function App() {
   const [preprocessing, setPreprocessing] = useState<LogPreprocessingMetadata | null>(null);
   const [findings, setFindings] = useState<SecretFinding[]>([]);
   const [redactionResult, setRedactionResult] = useState<RedactionResult | null>(null);
+  const [savedRedactions, setSavedRedactions] = useState<RedactionRecord[]>([]);
 
   // Diagnosis config & execution state
   const [selectedMode, setSelectedMode] = useState<InferenceMode>(InferenceMode.LOCAL_ONLY);
   const [explicitCloudConsent, setExplicitCloudConsent] = useState(false);
   const [confirmedSource, setConfirmedSource] = useState<InferenceSource | null>(null);
-  const [analysisError, setAnalysisError] = useState<{ code: AIErrorCode; message: string } | null>(null);
+  const [confirmedLocalEngine, setConfirmedLocalEngine] = useState<LocalAiEngine | undefined>(
+    undefined
+  );
+  const [analysisError, setAnalysisError] = useState<{
+    code: AIErrorCode;
+    message: string;
+  } | null>(null);
   const [activeResult, setActiveResult] = useState<AnalysisResult | null>(null);
   const [activeSavedId, setActiveSavedId] = useState<string | null>(null);
   const [activeCreatedAt, setActiveCreatedAt] = useState<string | undefined>(undefined);
@@ -90,7 +145,9 @@ export default function App() {
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
-  const [localModelProgress, setLocalModelProgress] = useState<LocalModelDownloadProgress | null>(null);
+  const [localModelProgress, setLocalModelProgress] = useState<LocalModelDownloadProgress | null>(
+    null
+  );
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -100,18 +157,26 @@ export default function App() {
   const showToast = useCallback((tone: ToastMessage['tone'], message: string) => {
     const id = String(Date.now());
     setToast({ id, tone, message });
+    const durationMs = tone === 'warning' || tone === 'error' ? 6500 : 4000;
     window.setTimeout(() => {
       setToast((current) => (current?.id === id ? null : current));
-    }, 3500);
+    }, durationMs);
   }, []);
 
-  // Theme application (System / Dark / Light)
+  useEffect(() => {
+    return subscribeToFirebaseAuth(() => {
+      setFirebaseStatus(getFirebaseEcosystemStatus());
+    });
+  }, []);
+
+  // Theme application (System / Dark / Light) + native Android system bars sync
   useEffect(() => {
     const applyTheme = () => {
       const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true;
       const shouldBeDark =
         settings.theme === 'dark' || (settings.theme === 'system' && prefersDark);
       document.documentElement.classList.toggle('dark', shouldBeDark);
+      void loganAI.setSystemBarsTheme(shouldBeDark);
     };
 
     applyTheme();
@@ -120,6 +185,45 @@ export default function App() {
     mq.addEventListener('change', applyTheme);
     return () => mq.removeEventListener('change', applyTheme);
   }, [settings.theme]);
+
+  // Native Android hardware back button / gesture navigation
+  useEffect(() => {
+    const handleBack = (): boolean => {
+      switch (route) {
+        case 'analysis-progress':
+          abortControllerRef.current?.abort();
+          setRoute('diagnosis-config');
+          return true;
+        case 'diagnosis-report':
+          setRoute(reportOrigin === 'history' ? 'history' : 'dashboard');
+          return true;
+        case 'diagnosis-config':
+          setRoute('redaction-review');
+          return true;
+        case 'redaction-review':
+        case 'security-scan':
+          setRoute('new-analysis');
+          return true;
+        case 'new-analysis':
+        case 'ai-setup':
+        case 'history':
+        case 'settings':
+          setRoute('dashboard');
+          return true;
+        case 'dashboard':
+        case 'onboarding':
+        default:
+          return false;
+      }
+    };
+
+    (window as unknown as { __loganHandleAndroidBack?: () => boolean }).__loganHandleAndroidBack =
+      handleBack;
+    return () => {
+      delete (window as unknown as { __loganHandleAndroidBack?: () => boolean })
+        .__loganHandleAndroidBack;
+    };
+  }, [route, reportOrigin]);
 
   const refreshData = useCallback(async () => {
     const [list, stats] = await Promise.all([
@@ -133,23 +237,46 @@ export default function App() {
   const refreshRuntime = useCallback(async () => {
     const status = await loganAI.getRuntimeStatus();
     setRuntimeStatus(status);
-    showToast('info', 'Local AI runtime status updated.');
+    setFirebaseStatus(getFirebaseEcosystemStatus());
+    showToast('info', 'AI runtime status updated.');
   }, [showToast]);
 
   // Initial load
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [loadedSettings, status] = await Promise.all([
-        repo.getSettings(),
-        loganAI.getRuntimeStatus(),
-      ]);
+      const loadedSettings = await repo.getSettings();
+
+      const fbApp = await configureFirebaseRuntime({
+        firebaseWebConfigJson: loadedSettings.firebaseWebConfigJson,
+        appCheckSiteKey: loadedSettings.appCheckSiteKey,
+        appCheckDebugToken: loadedSettings.appCheckDebugToken,
+      });
+
+      if (fbApp) {
+        void loganAI
+          .refreshRemoteConfig()
+          .then((remoteCfg) => {
+            if (!mounted) return;
+            setFirebaseStatus((prev) => ({
+              ...prev,
+              ...getFirebaseEcosystemStatus(),
+              remoteConfig: remoteCfg,
+            }));
+          })
+          .catch(() => undefined);
+
+        if (loadedSettings.cloudSyncEnabled) {
+          void signInAnonymouslyToFirebase().catch(() => undefined);
+        }
+      }
 
       if (loadedSettings.retentionDays > 0) {
         await repo.applyRetentionPolicy(loadedSettings.retentionDays);
       }
 
-      const [list, stats] = await Promise.all([
+      const [status, list, stats] = await Promise.all([
+        loganAI.getRuntimeStatus(),
         repo.listAnalyses({ sortOrder: 'newest' }),
         repo.getStorageStats(),
       ]);
@@ -158,6 +285,7 @@ export default function App() {
       setSettings(loadedSettings);
       setSelectedMode(loadedSettings.defaultInferenceMode);
       setRuntimeStatus(status);
+      setFirebaseStatus(getFirebaseEcosystemStatus());
       setAnalyses(list);
       setStorageStats(stats);
 
@@ -190,7 +318,111 @@ export default function App() {
   const handleUpdateSettings = async (next: AppSettings) => {
     setSettings(next);
     await repo.saveSettings(next);
+    if (next.cloudSyncEnabled) {
+      void syncSafePreferencesToFirestore(next).catch(() => undefined);
+    }
     showToast('success', 'Settings updated.');
+  };
+
+  const handleConnectFirebaseWeb = async (payload: {
+    firebaseWebConfigJson: string;
+    appCheckSiteKey: string;
+    appCheckDebugToken: string;
+  }) => {
+    const app = await configureFirebaseRuntime(payload);
+    if (!app) {
+      throw new Error('Firebase Web configuration could not be parsed.');
+    }
+
+    const remoteCfg = await loganAI.refreshRemoteConfig();
+    await signInAnonymouslyToFirebase().catch(() => undefined);
+
+    const updatedStatus = await loganAI.getRuntimeStatus();
+    setRuntimeStatus(updatedStatus);
+    setFirebaseStatus({
+      ...getFirebaseEcosystemStatus(),
+      remoteConfig: remoteCfg,
+    });
+
+    const nextSettings: AppSettings = {
+      ...settings,
+      firebaseWebConfigJson: payload.firebaseWebConfigJson,
+      appCheckSiteKey: payload.appCheckSiteKey,
+      appCheckDebugToken: payload.appCheckDebugToken,
+      cloudFallbackPermitted: true,
+    };
+    setSettings(nextSettings);
+    await repo.saveSettings(nextSettings);
+    showToast('success', `Firebase AI Logic connected (${remoteCfg.cloudModelName}).`);
+  };
+
+  const handleRefreshRemoteConfig = async () => {
+    const remoteCfg = await loganAI.refreshRemoteConfig();
+    const status = await loganAI.getRuntimeStatus();
+    setRuntimeStatus(status);
+    setFirebaseStatus((prev) => ({
+      ...prev,
+      ...getFirebaseEcosystemStatus(),
+      remoteConfig: remoteCfg,
+    }));
+    showToast('success', `Remote Config synced (${remoteCfg.cloudModelName}).`);
+  };
+
+  const handleSignInAnonymous = async () => {
+    try {
+      await signInAnonymouslyToFirebase();
+      setFirebaseStatus(getFirebaseEcosystemStatus());
+      showToast('success', 'Signed in anonymously with Firebase Auth.');
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Anonymous sign-in failed.');
+    }
+  };
+
+  const handleSignInGoogle = async () => {
+    try {
+      const user = await signInWithGoogleToFirebase();
+      setFirebaseStatus(getFirebaseEcosystemStatus());
+      showToast('success', `Signed in as ${user.email || user.displayName || user.uid}.`);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Google Sign-In failed.');
+    }
+  };
+
+  const handleSignOutFirebase = async () => {
+    try {
+      await signOutFromFirebase();
+      setFirebaseStatus(getFirebaseEcosystemStatus());
+      showToast('info', 'Signed out of Firebase Auth.');
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Sign-out failed.');
+    }
+  };
+
+  const handlePullCloudHistory = async () => {
+    try {
+      const [cloudAnalyses, cloudPrefs] = await Promise.all([
+        pullSanitizedAnalysesFromFirestore(),
+        pullSafePreferencesFromFirestore(),
+      ]);
+
+      const updatedSettings = await mergePulledCloudHistory({
+        repo,
+        currentSettings: settings,
+        cloudAnalyses,
+        cloudPrefs,
+      });
+      if (updatedSettings) {
+        setSettings(updatedSettings);
+      }
+
+      await refreshData();
+      showToast(
+        'success',
+        `Synced ${cloudAnalyses.length} sanitized report${cloudAnalyses.length === 1 ? '' : 's'} from Cloud Firestore.`
+      );
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Firestore sync failed.');
+    }
   };
 
   const startAnalysisFlow = () => {
@@ -198,6 +430,7 @@ export default function App() {
     setUserQuestion('');
     setFindings([]);
     setRedactionResult(null);
+    setSavedRedactions([]);
     setPreprocessing(null);
     setActiveResult(null);
     setActiveSavedId(null);
@@ -209,7 +442,7 @@ export default function App() {
 
   const handleStartNewAnalysis = () => {
     if (!isAiConfigured(settings, runtimeStatus)) {
-      showToast('info', 'Set up Gemini Nano or a Gemini API key before analyzing logs.');
+      showToast('info', 'Set up Gemini Nano, Gemma 3, or a Gemini API key before analyzing logs.');
       setRoute('ai-setup');
       return;
     }
@@ -220,54 +453,48 @@ export default function App() {
     if (!rawLog.trim()) return;
     setRoute('security-scan');
     setScanComplete(false);
-    setScanStages(INITIAL_SCAN_STAGES.map((s, idx) => ({ ...s, status: idx === 0 ? 'active' : 'pending' })));
-
-    await nextTick();
-    const normalizedLog = rawLog.replace(/\r\n/g, '\n');
-
-    setScanStages((prev) =>
-      prev.map((s) =>
-        s.id === 'reading' ? { ...s, status: 'done' } : s.id === 'structure' ? { ...s, status: 'active' } : s
-      )
+    setScanStages(
+      INITIAL_SCAN_STAGES.map((s, idx) => ({ ...s, status: idx === 0 ? 'active' : 'pending' }))
     );
-    await nextTick();
-    const parsed = parseLogContent(normalizedLog);
 
-    setScanStages((prev) =>
-      prev.map((s) =>
-        s.id === 'structure' ? { ...s, status: 'done' } : s.id === 'secrets' ? { ...s, status: 'active' } : s
-      )
-    );
-    await nextTick();
-    const detected = detectSensitiveData(normalizedLog, settings.customPatterns);
+    const markStageActive = (activeStage: ScanStageId) => {
+      const activeIdx = STAGE_ORDER.indexOf(activeStage);
+      setScanStages((prev) =>
+        prev.map((s) => {
+          const idx = STAGE_ORDER.indexOf(s.id);
+          if (idx < activeIdx) return { ...s, status: 'done' };
+          if (idx === activeIdx) return { ...s, status: 'active' };
+          return { ...s, status: 'pending' };
+        })
+      );
+    };
 
-    setScanStages((prev) =>
-      prev.map((s) =>
-        s.id === 'secrets' ? { ...s, status: 'done' } : s.id === 'sanitizing' ? { ...s, status: 'active' } : s
-      )
-    );
-    await nextTick();
-    const redacted = applyRedactions(normalizedLog, detected);
-
-    setScanStages((prev) => prev.map((s) => ({ ...s, status: 'done' })));
-    setPreprocessing(parsed.metadata);
-    setFindings(detected);
-    setRedactionResult(redacted);
-    setScanComplete(true);
-
-    // Move smoothly to redaction review after brief confirmation paint
-    window.setTimeout(() => {
-      setRoute('redaction-review');
-    }, 220);
+    try {
+      const result = await runLocalScanJob(rawLog, settings.customPatterns, markStageActive);
+      setScanStages((prev) => prev.map((s) => ({ ...s, status: 'done' })));
+      setPreprocessing(result.metadata);
+      setFindings(result.findings);
+      setRedactionResult(result.redaction);
+      setScanComplete(true);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Local scan failed.');
+      setRoute('new-analysis');
+    }
   };
 
   const handleUpdateFinding = (findingId: string, patch: Partial<SecretFinding>) => {
-    setFindings((prev) => {
-      const updated = prev.map((f) => (f.id === findingId ? { ...f, ...patch } : f));
-      const nextRedaction = applyRedactions(rawLog.replace(/\r\n/g, '\n'), updated);
-      setRedactionResult(nextRedaction);
-      return updated;
-    });
+    const next = updateFindingAndRecompute(rawLog, findings, findingId, patch);
+    setFindings(next.findings);
+    setRedactionResult(next.redactionResult);
+  };
+
+  const handleAddManualRedaction = (targetValue: string): number => {
+    const next = appendManualRedactionAndRecompute(rawLog, findings, targetValue);
+    if (next.addedCount > 0) {
+      setFindings(next.findings);
+      setRedactionResult(next.redactionResult);
+    }
+    return next.addedCount;
   };
 
   const executeAnalysis = async (modeOverride?: InferenceMode) => {
@@ -276,6 +503,7 @@ export default function App() {
     const modeToUse = modeOverride ?? selectedMode;
     setAnalysisError(null);
     setConfirmedSource(null);
+    setConfirmedLocalEngine(undefined);
     setRoute('analysis-progress');
 
     abortControllerRef.current?.abort();
@@ -284,8 +512,11 @@ export default function App() {
 
     try {
       const securitySummary = summarizeSecurityFindings(findings);
+      const cloudSafeLog = buildCloudSafeLog(rawLog, findings);
+
       const result = await loganAI.analyze({
         sanitizedLog: redactionResult.sanitizedLog,
+        cloudSafeLog,
         mode: modeToUse,
         userQuestion,
         preprocessing,
@@ -296,8 +527,10 @@ export default function App() {
       });
 
       setConfirmedSource(result.inferenceSource);
+      setConfirmedLocalEngine(result.localEngine);
       setActiveResult(result);
       setActiveSavedId(null);
+      setSavedRedactions([]);
       setActiveCreatedAt(new Date().toISOString());
       setReportOrigin('analysis');
       setRoute('diagnosis-report');
@@ -320,70 +553,61 @@ export default function App() {
   const handleSaveActiveAnalysis = async () => {
     if (!activeResult || !redactionResult) return;
 
-    const now = activeCreatedAt || new Date().toISOString();
-    const id = activeSavedId || `an_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-
-    const saved: SavedAnalysis = {
-      id,
-      title: activeResult.diagnosis.title,
-      originalLog: settings.saveOriginalLogsLocally ? rawLog : undefined,
-      sanitizedLog: redactionResult.sanitizedLog,
-      diagnosis: activeResult.diagnosis,
-      severity: activeResult.diagnosis.severity,
-      category: activeResult.diagnosis.category,
-      inferenceSource: activeResult.inferenceSource,
-      modelName: activeResult.modelName,
-      elapsedMs: activeResult.elapsedMs,
-      redactionCount: redactionResult.activeRedactionCount,
-      userQuestion: userQuestion.trim() || undefined,
-      createdAt: now,
-      updatedAt: new Date().toISOString(),
-    };
-
-    const redactionRecords: RedactionRecord[] = findings.map((f) => ({
-      id: `${id}_${f.id}`,
-      analysisId: id,
-      category: f.category,
-      placeholder: f.customPlaceholder || f.placeholder,
-      originalValue: settings.saveOriginalLogsLocally ? f.originalValue : '[NOT_STORED]',
-      lineNumber: f.lineNumber,
-    }));
+    const { saved, redactionRecords } = buildSavedAnalysisBundle({
+      existingId: activeSavedId,
+      createdAt: activeCreatedAt,
+      rawLog,
+      findings,
+      redactionResult,
+      activeResult,
+      userQuestion,
+      saveOriginalLogsLocally: settings.saveOriginalLogsLocally,
+    });
 
     await repo.saveAnalysis(saved, redactionRecords);
-    setActiveSavedId(id);
+    setActiveSavedId(saved.id);
+    setSavedRedactions(redactionRecords);
     await refreshData();
+
+    if (settings.cloudSyncEnabled) {
+      try {
+        const synced = await syncSanitizedAnalysisToFirestore(saved);
+        showToast(
+          'success',
+          synced
+            ? 'Analysis saved locally & sanitized copy synced to Cloud Firestore.'
+            : 'Analysis saved locally.'
+        );
+        return;
+      } catch {
+        showToast('info', 'Saved locally (Firestore sync skipped while offline).');
+        return;
+      }
+    }
+
     showToast('success', 'Analysis saved locally.');
   };
 
   const handleOpenSavedAnalysis = async (saved: SavedAnalysis) => {
-    setRawLog(saved.originalLog || saved.sanitizedLog);
-    setUserQuestion(saved.userQuestion || '');
-    setRedactionResult({
-      sanitizedLog: saved.sanitizedLog,
-      findings: [],
-      activeRedactionCount: saved.redactionCount,
-      restoredCount: 0,
-    });
-    setActiveResult({
-      diagnosis: saved.diagnosis,
-      inferenceSource: saved.inferenceSource,
-      modeUsed:
-        saved.inferenceSource === InferenceSource.IN_CLOUD
-          ? InferenceMode.HYBRID_ALLOWED
-          : InferenceMode.LOCAL_ONLY,
-      elapsedMs: saved.elapsedMs,
-      modelName: saved.modelName,
-      isSampleData: false,
-      caveatNotice: null,
-    });
-    setActiveSavedId(saved.id);
-    setActiveCreatedAt(saved.createdAt);
+    const fullRecord = await repo.getAnalysisById(saved.id).catch(() => null);
+    const hydrated = hydrateSavedAnalysisRecord(saved, fullRecord);
+
+    setRawLog(hydrated.resolved.originalLog || hydrated.resolved.sanitizedLog);
+    setUserQuestion(hydrated.resolved.userQuestion || '');
+    setRedactionResult(hydrated.redactionResult);
+    setSavedRedactions(hydrated.redactions);
+    setActiveResult(hydrated.result);
+    setActiveSavedId(hydrated.resolved.id);
+    setActiveCreatedAt(hydrated.resolved.createdAt);
     setReportOrigin('history');
     setRoute('diagnosis-report');
   };
 
   const handleDeleteSavedAnalysis = async (id: string) => {
     await repo.deleteAnalysis(id);
+    if (settings.cloudSyncEnabled) {
+      void deleteSanitizedAnalysisFromFirestore(id).catch(() => undefined);
+    }
     await refreshData();
     if (activeSavedId === id) {
       setActiveSavedId(null);
@@ -395,9 +619,10 @@ export default function App() {
 
   const handleCopyDiagnosis = async () => {
     if (!activeResult || !redactionResult) return;
+    const safeExportLog = buildCloudSafeLog(rawLog, findings) || redactionResult.sanitizedLog;
     const md = formatDiagnosisAsMarkdown({
       title: activeResult.diagnosis.title,
-      sanitizedLog: redactionResult.sanitizedLog,
+      sanitizedLog: safeExportLog,
       result: activeResult,
       createdAt: activeCreatedAt,
     });
@@ -411,9 +636,10 @@ export default function App() {
 
   const handleExportReportJson = () => {
     if (!activeResult || !redactionResult) return;
+    const safeExportLog = buildCloudSafeLog(rawLog, findings) || redactionResult.sanitizedLog;
     const payload = buildSanitizedExportPayload({
       title: activeResult.diagnosis.title,
-      sanitizedLog: redactionResult.sanitizedLog,
+      sanitizedLog: safeExportLog,
       result: activeResult,
       createdAt: activeCreatedAt,
     });
@@ -423,9 +649,10 @@ export default function App() {
 
   const handleExportReportMarkdown = () => {
     if (!activeResult || !redactionResult) return;
+    const safeExportLog = buildCloudSafeLog(rawLog, findings) || redactionResult.sanitizedLog;
     const md = formatDiagnosisAsMarkdown({
       title: activeResult.diagnosis.title,
-      sanitizedLog: redactionResult.sanitizedLog,
+      sanitizedLog: safeExportLog,
       result: activeResult,
       createdAt: activeCreatedAt,
     });
@@ -440,7 +667,7 @@ export default function App() {
         setDownloadProgress(percent);
       });
       setRuntimeStatus(updated);
-      showToast('success', 'Gemini Nano model downloaded.');
+      showToast('success', 'Gemini Nano model ready.');
     } catch (err) {
       showToast('info', err instanceof Error ? err.message : 'Model download unavailable.');
     } finally {
@@ -465,16 +692,24 @@ export default function App() {
     }
   };
 
-  const handleDownloadLocalModel = async () => {
+  const handleOpenExternalUrl = async (url: string) => {
+    try {
+      await loganAI.openExternalUrl(url);
+    } catch (err) {
+      showToast('warning', err instanceof Error ? err.message : 'Unable to open external browser.');
+    }
+  };
+
+  const handleDownloadLocalModel = async (hfToken?: string) => {
     setLocalModelProgress({ percent: 0, downloadedMb: 0, totalMb: 0, status: 'downloading' });
     try {
       const updated = await loganAI.downloadLocalModel((progress) => {
         setLocalModelProgress(progress);
-      });
+      }, hfToken);
       setRuntimeStatus(updated);
-      showToast('success', 'Offline MediaPipe model downloaded and ready.');
+      showToast('success', 'Local Gemma 3 1B model downloaded and ready.');
     } catch (err) {
-      showToast('info', err instanceof Error ? err.message : 'Offline model download failed.');
+      throw err instanceof Error ? err : new Error('Local Gemma 3 download failed.');
     } finally {
       setLocalModelProgress(null);
     }
@@ -484,7 +719,7 @@ export default function App() {
     try {
       const updated = await loganAI.importLocalModel();
       setRuntimeStatus(updated);
-      showToast('success', 'Offline MediaPipe model imported and ready.');
+      showToast('success', 'Local Gemma 3 model imported and ready.');
     } catch (err) {
       showToast('info', err instanceof Error ? err.message : 'Model import cancelled or failed.');
     }
@@ -494,9 +729,9 @@ export default function App() {
     try {
       const updated = await loganAI.deleteLocalModel();
       setRuntimeStatus(updated);
-      showToast('info', 'Offline model removed from device.');
+      showToast('info', 'Local Gemma 3 model removed from device.');
     } catch (err) {
-      showToast('info', err instanceof Error ? err.message : 'Unable to remove offline model.');
+      showToast('info', err instanceof Error ? err.message : 'Unable to remove local model.');
     }
   };
 
@@ -522,8 +757,8 @@ export default function App() {
 
   if (!isReady) {
     return (
-      <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-secondary)] flex items-center justify-center text-sm">
-        Initializing local workspace...
+      <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-secondary)] flex items-center justify-center">
+        <LoadingState title="Initializing local workspace..." />
       </div>
     );
   }
@@ -531,26 +766,45 @@ export default function App() {
   if (route === 'onboarding') {
     return (
       <>
-        <OnboardingScreen runtimeStatus={runtimeStatus} onComplete={handleCompleteOnboarding} />
+        <OnboardingScreen
+          runtimeStatus={runtimeStatus}
+          downloadProgress={downloadProgress}
+          onDownloadModel={handleDownloadModel}
+          onComplete={handleCompleteOnboarding}
+        />
         <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
       </>
     );
   }
 
   const hideMobileNav =
+    route === 'new-analysis' ||
     route === 'security-scan' ||
     route === 'redaction-review' ||
     route === 'diagnosis-config' ||
-    route === 'analysis-progress';
+    route === 'analysis-progress' ||
+    route === 'diagnosis-report';
+
+  const wideLayout =
+    route === 'new-analysis' || route === 'redaction-review' || route === 'diagnosis-report';
+
+  const pipelineStep: 1 | 2 | 3 | null = (() => {
+    if (route === 'new-analysis') return 1;
+    if (route === 'security-scan' || route === 'redaction-review') return 2;
+    if (route === 'diagnosis-config' || route === 'analysis-progress') return 3;
+    return null;
+  })();
 
   const mobileNavConfig = (() => {
     switch (route) {
+      case 'new-analysis':
+        return { title: 'New analysis', onBack: () => setRoute('dashboard') };
       case 'security-scan':
-        return { title: 'Local scan', onBack: () => setRoute('new-analysis') };
+        return { title: 'Security scan', onBack: () => setRoute('new-analysis') };
       case 'redaction-review':
-        return { title: 'Step 2 of 3 · Review', onBack: () => setRoute('new-analysis') };
+        return { title: 'Review sensitive data', onBack: () => setRoute('new-analysis') };
       case 'diagnosis-config':
-        return { title: 'Step 3 of 3 · Mode', onBack: () => setRoute('redaction-review') };
+        return { title: 'AI diagnosis mode', onBack: () => setRoute('redaction-review') };
       case 'analysis-progress':
         return {
           title: 'Running diagnosis',
@@ -562,10 +816,8 @@ export default function App() {
       case 'diagnosis-report':
         return {
           title: reportOrigin === 'history' ? 'Saved report' : 'Diagnosis report',
-          onBack: () => setRoute(reportOrigin === 'history' ? 'history' : 'diagnosis-config'),
+          onBack: () => setRoute(reportOrigin === 'history' ? 'history' : 'dashboard'),
         };
-      case 'new-analysis':
-        return { title: 'Step 1 of 3 · Input' };
       case 'ai-setup':
         return { title: 'AI Setup', onBack: () => setRoute('dashboard') };
       case 'history':
@@ -599,186 +851,215 @@ export default function App() {
       <AppShell
         currentRoute={route}
         activeSection={activeSection}
-        onNavigate={setRoute}
+        onNavigate={(target) => {
+          if (target === 'new-analysis') {
+            handleStartNewAnalysis();
+          } else {
+            setRoute(target);
+          }
+        }}
         mobileTitle={mobileNavConfig.title}
         onMobileBack={mobileNavConfig.onBack}
         hideMobileNav={hideMobileNav}
+        pipelineStep={pipelineStep}
+        wide={wideLayout}
       >
-        {route === 'dashboard' && (
-          <DashboardScreen
-            runtimeStatus={runtimeStatus}
-            aiReady={isAiConfigured(settings, runtimeStatus)}
-            hasGeminiApiKey={Boolean(settings.geminiApiKey?.trim())}
-            recentAnalyses={analyses}
-            onStartNewAnalysis={handleStartNewAnalysis}
-            onOpenAiSetup={() => setRoute('ai-setup')}
-            onOpenHistory={() => setRoute('history')}
-            onOpenSettings={() => setRoute('settings')}
-            onSelectAnalysis={handleOpenSavedAnalysis}
-          />
-        )}
+        <Suspense fallback={<LoadingState title="Loading view..." />}>
+          {route === 'dashboard' && (
+            <DashboardScreen
+              runtimeStatus={runtimeStatus}
+              aiReady={isAiConfigured(settings, runtimeStatus)}
+              recentAnalyses={analyses}
+              onStartNewAnalysis={handleStartNewAnalysis}
+              onOpenAiSetup={() => setRoute('ai-setup')}
+              onOpenHistory={() => setRoute('history')}
+              onOpenSettings={() => setRoute('settings')}
+              onSelectAnalysis={handleOpenSavedAnalysis}
+            />
+          )}
 
-        {route === 'ai-setup' && (
-          <AiSetupScreen
-            settings={settings}
-            runtimeStatus={runtimeStatus}
-            downloadProgress={downloadProgress}
-            localModelProgress={localModelProgress}
-            onRefreshRuntime={refreshRuntime}
-            onDownloadModel={handleDownloadModel}
-            onDownloadLocalModel={handleDownloadLocalModel}
-            onImportLocalModel={handleImportLocalModel}
-            onDeleteLocalModel={handleDeleteLocalModel}
-            onWarmUpModel={handleWarmUpModel}
-            onOpenAiCorePlayStore={handleOpenAiCorePlayStore}
-            onUpdateSettings={handleUpdateSettings}
-            onContinueToAnalysis={() => startAnalysisFlow()}
-            onBackToDashboard={() => setRoute('dashboard')}
-          />
-        )}
+          {route === 'ai-setup' && (
+            <AiSetupScreen
+              settings={settings}
+              runtimeStatus={runtimeStatus}
+              firebaseStatus={firebaseStatus}
+              downloadProgress={downloadProgress}
+              localModelProgress={localModelProgress}
+              onRefreshRuntime={refreshRuntime}
+              onConnectFirebaseWeb={handleConnectFirebaseWeb}
+              onDownloadModel={handleDownloadModel}
+              onDownloadLocalModel={handleDownloadLocalModel}
+              onImportLocalModel={handleImportLocalModel}
+              onDeleteLocalModel={handleDeleteLocalModel}
+              onWarmUpModel={handleWarmUpModel}
+              onOpenAiCorePlayStore={handleOpenAiCorePlayStore}
+              onOpenExternalUrl={handleOpenExternalUrl}
+              onUpdateSettings={handleUpdateSettings}
+              onContinueToAnalysis={startAnalysisFlow}
+              onBackToDashboard={() => setRoute('dashboard')}
+            />
+          )}
 
-        {route === 'new-analysis' && (
-          <LogInputScreen
-            rawLog={rawLog}
-            userQuestion={userQuestion}
-            onChangeRawLog={setRawLog}
-            onChangeQuestion={setUserQuestion}
-            onScan={handleRunScan}
-          />
-        )}
+          {route === 'new-analysis' && (
+            <LogInputScreen
+              rawLog={rawLog}
+              userQuestion={userQuestion}
+              onChangeRawLog={setRawLog}
+              onChangeQuestion={setUserQuestion}
+              onScan={handleRunScan}
+            />
+          )}
 
-        {route === 'security-scan' && (
-          <SecurityScanScreen
-            stages={scanStages}
-            isComplete={scanComplete}
-            metadata={preprocessing}
-            findings={findings}
-            onProceedToReview={() => setRoute('redaction-review')}
-          />
-        )}
+          {route === 'security-scan' && (
+            <SecurityScanScreen
+              stages={scanStages}
+              isComplete={scanComplete}
+              metadata={preprocessing}
+              findings={findings}
+              onBackToLog={() => setRoute('new-analysis')}
+              onProceedToReview={() => setRoute('redaction-review')}
+            />
+          )}
 
-        {route === 'redaction-review' && redactionResult && (
-          <RedactionReviewScreen
-            redactionResult={redactionResult}
-            onUpdateFinding={handleUpdateFinding}
-            onBackToLog={() => setRoute('new-analysis')}
-            onContinueToDiagnosis={() => setRoute('diagnosis-config')}
-          />
-        )}
+          {route === 'redaction-review' && redactionResult && (
+            <RedactionReviewScreen
+              redactionResult={redactionResult}
+              onUpdateFinding={handleUpdateFinding}
+              onAddManualRedaction={handleAddManualRedaction}
+              onBackToLog={() => setRoute('new-analysis')}
+              onContinueToDiagnosis={() => setRoute('diagnosis-config')}
+            />
+          )}
 
-        {route === 'redaction-review' && !redactionResult && (
-          <div className="py-12 text-center space-y-3">
-            <p className="text-sm text-[var(--text-secondary)]">No scanned log is currently active.</p>
-            <button
-              type="button"
-              onClick={handleStartNewAnalysis}
-              className="text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:underline cursor-pointer"
-            >
-              Start a new analysis
-            </button>
-          </div>
-        )}
+          {route === 'redaction-review' && !redactionResult && (
+            <div className="py-12 text-center space-y-3">
+              <p className="text-sm text-[var(--text-secondary)]">
+                No scanned log is currently active.
+              </p>
+              <button
+                type="button"
+                onClick={handleStartNewAnalysis}
+                className="text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:underline cursor-pointer"
+              >
+                Start a new analysis
+              </button>
+            </div>
+          )}
 
-        {route === 'diagnosis-config' && redactionResult && (
-          <DiagnosisConfigScreen
-            selectedMode={selectedMode}
-            explicitCloudConsent={explicitCloudConsent}
-            cloudFallbackPermitted={settings.cloudFallbackPermitted}
-            hasGeminiApiKey={Boolean(settings.geminiApiKey?.trim())}
-            runtimeStatus={runtimeStatus}
-            activeRedactionCount={redactionResult.activeRedactionCount}
-            restoredCount={redactionResult.restoredCount}
-            onSelectMode={setSelectedMode}
-            onToggleCloudConsent={setExplicitCloudConsent}
-            onOpenSettings={() => setRoute('settings')}
-            onBackToReview={() => setRoute('redaction-review')}
-            onRunAnalysis={() => executeAnalysis()}
-          />
-        )}
+          {route === 'diagnosis-config' && redactionResult && (
+            <DiagnosisConfigScreen
+              selectedMode={selectedMode}
+              explicitCloudConsent={explicitCloudConsent}
+              cloudFallbackPermitted={settings.cloudFallbackPermitted}
+              hasGeminiApiKey={Boolean(settings.geminiApiKey?.trim())}
+              runtimeStatus={runtimeStatus}
+              activeRedactionCount={redactionResult.activeRedactionCount}
+              restoredCount={redactionResult.restoredCount}
+              falsePositiveCount={redactionResult.falsePositiveCount ?? 0}
+              onSelectMode={setSelectedMode}
+              onToggleCloudConsent={setExplicitCloudConsent}
+              onOpenSettings={() => setRoute('settings')}
+              onBackToReview={() => setRoute('redaction-review')}
+              onRunAnalysis={() => executeAnalysis()}
+            />
+          )}
 
-        {route === 'diagnosis-config' && !redactionResult && (
-          <div className="py-12 text-center space-y-3">
-            <p className="text-sm text-[var(--text-secondary)]">No scanned log is currently active.</p>
-            <button
-              type="button"
-              onClick={handleStartNewAnalysis}
-              className="text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:underline cursor-pointer"
-            >
-              Start a new analysis
-            </button>
-          </div>
-        )}
+          {route === 'diagnosis-config' && !redactionResult && (
+            <div className="py-12 text-center space-y-3">
+              <p className="text-sm text-[var(--text-secondary)]">
+                No scanned log is currently active.
+              </p>
+              <button
+                type="button"
+                onClick={handleStartNewAnalysis}
+                className="text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:underline cursor-pointer"
+              >
+                Start a new analysis
+              </button>
+            </div>
+          )}
 
-        {route === 'analysis-progress' && (
-          <AnalysisProgressScreen
-            mode={selectedMode}
-            confirmedSource={confirmedSource}
-            error={analysisError}
-            onCancel={() => {
-              abortControllerRef.current?.abort();
-              setRoute('diagnosis-config');
-            }}
-            onFallbackLocal={() => {
-              setSelectedMode(InferenceMode.LOCAL_ONLY);
-              executeAnalysis(InferenceMode.LOCAL_ONLY);
-            }}
-            onRetry={() => executeAnalysis()}
-          />
-        )}
+          {route === 'analysis-progress' && (
+            <AnalysisProgressScreen
+              mode={selectedMode}
+              confirmedSource={confirmedSource}
+              confirmedLocalEngine={confirmedLocalEngine}
+              error={analysisError}
+              onCancel={() => {
+                abortControllerRef.current?.abort();
+                setRoute('diagnosis-config');
+              }}
+              onFallbackLocal={() => {
+                setSelectedMode(InferenceMode.LOCAL_ONLY);
+                executeAnalysis(InferenceMode.LOCAL_ONLY);
+              }}
+              onRetry={() => executeAnalysis()}
+            />
+          )}
 
-        {route === 'diagnosis-report' && activeResult && redactionResult && (
-          <DiagnosisReportScreen
-            result={activeResult}
-            sanitizedLog={redactionResult.sanitizedLog}
-            createdAt={activeCreatedAt}
-            isSaved={Boolean(activeSavedId)}
-            onSave={handleSaveActiveAnalysis}
-            onAnalyzeAnother={handleStartNewAnalysis}
-            onCopyDiagnosis={handleCopyDiagnosis}
-            onExportJson={handleExportReportJson}
-            onExportMarkdown={handleExportReportMarkdown}
-            onDelete={activeSavedId ? () => handleDeleteSavedAnalysis(activeSavedId) : undefined}
-          />
-        )}
+          {route === 'diagnosis-report' && activeResult && redactionResult && (
+            <DiagnosisReportScreen
+              result={activeResult}
+              sanitizedLog={redactionResult.sanitizedLog}
+              savedRedactions={savedRedactions}
+              createdAt={activeCreatedAt}
+              isSaved={Boolean(activeSavedId)}
+              onSave={handleSaveActiveAnalysis}
+              onAnalyzeAnother={handleStartNewAnalysis}
+              onCopyDiagnosis={handleCopyDiagnosis}
+              onExportJson={handleExportReportJson}
+              onExportMarkdown={handleExportReportMarkdown}
+              onDelete={activeSavedId ? () => handleDeleteSavedAnalysis(activeSavedId) : undefined}
+            />
+          )}
 
-        {route === 'diagnosis-report' && (!activeResult || !redactionResult) && (
-          <div className="py-12 text-center space-y-3">
-            <p className="text-sm text-[var(--text-secondary)]">This diagnosis report is no longer active.</p>
-            <button
-              type="button"
-              onClick={handleStartNewAnalysis}
-              className="text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:underline cursor-pointer"
-            >
-              Start a new analysis
-            </button>
-          </div>
-        )}
+          {route === 'diagnosis-report' && (!activeResult || !redactionResult) && (
+            <div className="py-12 text-center space-y-3">
+              <p className="text-sm text-[var(--text-secondary)]">
+                This diagnosis report is no longer active.
+              </p>
+              <button
+                type="button"
+                onClick={handleStartNewAnalysis}
+                className="text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:underline cursor-pointer"
+              >
+                Start a new analysis
+              </button>
+            </div>
+          )}
 
-        {route === 'history' && (
-          <HistoryScreen
-            analyses={analyses}
-            onSelectAnalysis={handleOpenSavedAnalysis}
-            onDeleteAnalysis={handleDeleteSavedAnalysis}
-            onStartNewAnalysis={handleStartNewAnalysis}
-          />
-        )}
+          {route === 'history' && (
+            <HistoryScreen
+              analyses={analyses}
+              onSelectAnalysis={handleOpenSavedAnalysis}
+              onDeleteAnalysis={handleDeleteSavedAnalysis}
+              onStartNewAnalysis={handleStartNewAnalysis}
+            />
+          )}
 
-        {route === 'settings' && (
-          <SettingsScreen
-            settings={settings}
-            runtimeStatus={runtimeStatus}
-            downloadProgress={downloadProgress}
-            storageStats={storageStats}
-            onUpdateSettings={handleUpdateSettings}
-            onRefreshRuntime={refreshRuntime}
-            onDownloadModel={handleDownloadModel}
-            onWarmUpModel={handleWarmUpModel}
-            onOpenAiSetup={() => setRoute('ai-setup')}
-            onExportAllData={handleExportAllData}
-            onClearHistory={handleClearHistory}
-            onDeleteAllLocalData={handleDeleteAllLocalData}
-          />
-        )}
+          {route === 'settings' && (
+            <SettingsScreen
+              settings={settings}
+              runtimeStatus={runtimeStatus}
+              firebaseStatus={firebaseStatus}
+              downloadProgress={downloadProgress}
+              storageStats={storageStats}
+              onUpdateSettings={handleUpdateSettings}
+              onRefreshRuntime={refreshRuntime}
+              onRefreshRemoteConfig={handleRefreshRemoteConfig}
+              onSignInAnonymous={handleSignInAnonymous}
+              onSignInGoogle={handleSignInGoogle}
+              onSignOutFirebase={handleSignOutFirebase}
+              onPullCloudHistory={handlePullCloudHistory}
+              onDownloadModel={handleDownloadModel}
+              onWarmUpModel={handleWarmUpModel}
+              onOpenAiSetup={() => setRoute('ai-setup')}
+              onExportAllData={handleExportAllData}
+              onClearHistory={handleClearHistory}
+              onDeleteAllLocalData={handleDeleteAllLocalData}
+            />
+          )}
+        </Suspense>
       </AppShell>
 
       <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
