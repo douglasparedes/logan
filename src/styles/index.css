@@ -110,6 +110,7 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     overscroll-behavior-y: contain;
+    scroll-padding-top: calc(5rem + max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)));
     caret-color: var(--accent-primary);
   }
 

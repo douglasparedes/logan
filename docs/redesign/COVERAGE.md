@@ -53,15 +53,23 @@ All 38 B-items from [RECONCILIATION.md](RECONCILIATION.md) were resolved per the
   - Captured and asserted 23 screens/dialogs across **8 viewport/theme combinations**: `360x800` (dark, light), `393x852` (dark), `412x915` (dark, light), `768x1024` (dark), `1440x900` (dark, light).
   - Result: **0 horizontal overflows**, **0 console errors**, **0 uncaught page errors**.
   - Key visual catches fixed during inspection: separated `.px-safe`/`.pt-safe`/`.pb-safe` onto outer wrappers so mobile/tablet page margins (`16px`/`24px`) are preserved without clipping or horizontal bleed; stacked icon/label in `LogInputScreen` source buttons `< sm` and adjusted `DashboardScreen` / `TermRow` narrow-screen spacing to prevent 360px text truncation; balanced `AiSetupScreen` 2-column desktop grid; improved unchecked switch contrast in light theme.
-- **Android / Capacitor build:**
-  - `cap sync android`: **PASS** (`0.12s`, synced `dist/` to `android/app/src/main/assets/public`, `@capacitor/share@8.0.3` intact, `android/` git status clean).
-  - `android/gradlew.bat assembleDebug`: **PASS** (`BUILD SUCCESSFUL in 24s`, produced debug APK).
-  - **Not run on live emulator/device:** No Android emulator or physical USB device was running/attached (`adb devices` returned empty; AVD `Pixel_9_Pro_XL` is present on disk for manual verification of soft-keyboard overlap, Android hardware back button, native file picker, native share sheet, and native AICore / Gemma 3 flows).
+- **Android / Capacitor build & physical device E2E (Samsung Galaxy S23 `SM_S911B`, Android 17, `1080×2340` @ `480 dpi` / `360×780` dp):**
+  - `cap sync android`: **PASS** (`dist/` synced to `android/app/src/main/assets/public`, `@capacitor/share@8.0.3` intact, `android/` git status clean).
+  - `android/gradlew.bat assembleDebug`: **PASS** (`BUILD SUCCESSFUL`).
+  - **Live on-device verification (`docs/redesign/device/`):** Installed and drove full end-to-end journey on physical Galaxy S23:
+    - **0 horizontal overflows** (`scrollWidth === 360 === innerWidth` on all screens) and **0 uncaught page/AndroidRuntime errors**.
+    - **Safe areas & system bars:** Top bar clears status bar/cutout (`pt-safe`), bottom nav & sticky footers clear 3-button nav bar (`pb-safe`), Dark/Light theme switching updates native Android status & nav bar colors/icons via `applySystemBarsTheme`.
+    - **Soft keyboard (`IME`):** Opening Samsung Gboard on `LogInputScreen` resized viewport to `477px` while keeping the 52dp `Scan for sensitive data` sticky CTA fully visible (`y=392.5, h=52`); `KEYCODE_BACK` dismissed IME without popping the route.
+    - **Native file picker:** `Import file` opened `com.google.android.documentsui.picker.PickActivity` and returned cleanly on back.
+    - **Real on-device AI:** MediaPipe **Gemma 3 1B (GPU)** detected and executed full local diagnosis (`26.5s`, `On-device · Gemma 3`, `gemma-3-1b-it-int4`) with Observed Facts (`Verified evidence`) and SQLCipher `Encrypted` storage badge verified.
+    - **Native share sheet:** `SharePreviewModal` opened `com.android.intentresolver.ChooserActivityLauncher` and handled back-cancellation cleanly with no false success toast.
+    - **Android hardware back:** Verified `KEYCODE_BACK` routing (`Report → Dashboard`, `History → Dashboard`, `AI Setup → Dashboard`) via `MainActivity.OnBackPressedCallback` → `__loganHandleAndroidBack`.
+    - **Device-discovered fixes applied & re-installed:** Fixed 3 CSS variable names in `AnalysisProgressScreen.tsx` (`--accent-primary`, `--status-info`, `--status-ok`) and added `scroll-padding-top` to `html` for sticky mobile top-bar clearance.
+  - **Not run on device:** AICore Gemini Nano native download/inference could not run on `SM_S911B` (hardware reports `Nano unsupported`, correctly activating the MediaPipe Gemma 3 1B fallback path).
 
 ---
 
 ## 4. Deliberate Non-Goals & Follow-Ups
 
 - No new product features, routes, settings, storage fields, domain types, AI calls, or analytics were added.
-- Untracked local reference/screenshot directories (`Logan — Complete UI UX Redesign-project/`, `docs/redesign/baseline/`, `docs/redesign/gallery/`, `docs/redesign/after/`) remain uncommitted on disk by design.
-- Manual smoke-test recommended on `Pixel_9_Pro_XL` AVD or physical Android device (`adb install android/app/build/outputs/apk/debug/app-debug.apk`) to verify live soft-keyboard overlap on `LogInputScreen` / `RedactionReviewScreen`, hardware back navigation, native file picker, and native share sheet.
+- Untracked local reference/screenshot directories (`Logan — Complete UI UX Redesign-project/`, `docs/redesign/baseline/`, `docs/redesign/gallery/`, `docs/redesign/after/`, `docs/redesign/device/`) remain uncommitted on disk by design.

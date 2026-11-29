@@ -91,12 +91,12 @@ export function AnalysisProgressScreen({
             className="w-10 h-10 rounded-[10px] border flex items-center justify-center shrink-0 mt-0.5"
             style={{
               backgroundColor: showLocalTint
-                ? 'color-mix(in srgb, var(--accent) 12%, transparent)'
-                : 'color-mix(in srgb, var(--info) 12%, transparent)',
+                ? 'color-mix(in srgb, var(--accent-primary) 12%, transparent)'
+                : 'color-mix(in srgb, var(--status-info) 12%, transparent)',
               borderColor: showLocalTint
-                ? 'color-mix(in srgb, var(--accent) 30%, transparent)'
-                : 'color-mix(in srgb, var(--info) 30%, transparent)',
-              color: showLocalTint ? 'var(--accent)' : 'var(--info)',
+                ? 'color-mix(in srgb, var(--accent-primary) 30%, transparent)'
+                : 'color-mix(in srgb, var(--status-info) 30%, transparent)',
+              color: showLocalTint ? 'var(--accent-primary)' : 'var(--status-info)',
             }}
           >
             {showLocalTint ? (
@@ -176,9 +176,9 @@ export function AnalysisProgressScreen({
                 <span
                   className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 border"
                   style={{
-                    backgroundColor: 'color-mix(in srgb, var(--ok) 14%, transparent)',
-                    borderColor: 'color-mix(in srgb, var(--ok) 35%, transparent)',
-                    color: 'var(--ok)',
+                    backgroundColor: 'color-mix(in srgb, var(--status-ok) 14%, transparent)',
+                    borderColor: 'color-mix(in srgb, var(--status-ok) 35%, transparent)',
+                    color: 'var(--status-ok)',
                   }}
                   aria-hidden="true"
                 >
@@ -210,7 +210,7 @@ export function AnalysisProgressScreen({
               >
                 <Loader2
                   className="w-3 h-3 animate-spin motion-reduce:animate-none"
-                  style={{ color: showLocalTint ? 'var(--accent)' : 'var(--info)' }}
+                  style={{ color: showLocalTint ? 'var(--accent-primary)' : 'var(--status-info)' }}
                 />
               </span>
               <span className="text-[var(--text-secondary)] font-medium truncate">
