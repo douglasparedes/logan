@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Search, Trash2, Clock, ArrowUpDown, X } from 'lucide-react';
+import { ArrowUpDown, Clock, Lock, Search, Trash2, X } from 'lucide-react';
 import {
   ErrorCategory,
   SeverityLevel,
@@ -7,6 +7,7 @@ import {
 } from '../../core/domain/types';
 import { filterAndSortAnalyses } from '../../storage/repositories/indexedDbRepository';
 import { EmptyState } from '../../components/feedback/EmptyState';
+import { Badge } from '../../components/ui/Badge';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
@@ -58,27 +59,28 @@ export function HistoryScreen({
   );
 
   const pendingDeleteItem = analyses.find((a) => a.id === pendingDeleteId);
+  const countSummary =
+    filtered.length === analyses.length
+      ? `${analyses.length} saved`
+      : `${filtered.length} of ${analyses.length} saved`;
 
   return (
     <div className="space-y-5">
-      <div className="flex items-end justify-between gap-3">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h1 className="font-display text-xl sm:text-2xl font-semibold">History</h1>
+          <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+            History
+          </h1>
           <p className="text-sm text-[var(--text-secondary)]">
             Saved diagnostic reports stored locally on this device.
           </p>
         </div>
 
-        {analyses.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setSortOrder((s) => (s === 'newest' ? 'oldest' : 'newest'))}
-            className="min-h-[40px] md:min-h-[36px] px-3 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 transition-colors"
-          >
-            <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{sortOrder === 'newest' ? 'Newest first' : 'Oldest first'}</span>
-          </button>
-        )}
+        <Badge tone="outline" className="mt-0.5">
+          <Lock className="w-3 h-3" aria-hidden="true" />
+          <span>Saved on this device</span>
+        </Badge>
       </div>
 
       {analyses.length > 0 && (
@@ -102,7 +104,7 @@ export function HistoryScreen({
                       type="button"
                       onClick={() => setSearch('')}
                       aria-label="Clear search"
-                      className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text-primary)] active:bg-[var(--bg-elevated)] logan-focus-ring cursor-pointer transition-colors"
                     >
                       <X className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -145,16 +147,31 @@ export function HistoryScreen({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setSeverityFilter(chip.value)}
-                  className={`min-h-[36px] px-3 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                  className={`min-h-[38px] px-3 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 border logan-focus-ring ${
                     active
-                      ? 'bg-[#0e7c66] text-white dark:bg-[#259d84] dark:text-[#0b0e0f]'
-                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                      ? 'bg-[var(--accent-primary)] text-[var(--on-accent)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] active:bg-[var(--bg-elevated)]'
                   }`}
                 >
                   {chip.label}
                 </button>
               );
             })}
+          </div>
+
+          {/* Count & Sort Row */}
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+              {countSummary} · {sortOrder === 'newest' ? 'Newest first' : 'Oldest first'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSortOrder((s) => (s === 'newest' ? 'oldest' : 'newest'))}
+              className="min-h-[38px] lg:min-h-[34px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] active:bg-[var(--bg-elevated)] inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] logan-focus-ring cursor-pointer shrink-0 transition-colors"
+            >
+              <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{sortOrder === 'newest' ? 'Oldest first' : 'Newest first'}</span>
+            </button>
           </div>
         </div>
       )}
@@ -180,32 +197,35 @@ export function HistoryScreen({
           }}
         />
       ) : (
-        <div className="border-y border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+        <div className="surface-list">
           {filtered.map((item) => (
             <div
               key={item.id}
-              className="py-3 px-1 flex items-center justify-between gap-2 hover:bg-[var(--bg-elevated)]/40 transition-colors"
+              className="px-3.5 py-3 flex items-start justify-between gap-2 hover:bg-[var(--bg-elevated)]/40 transition-colors"
             >
               <button
                 type="button"
                 onClick={() => onSelectAnalysis(item)}
-                className="flex-1 min-w-0 text-left space-y-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0e7c66] dark:focus-visible:ring-[#259d84] rounded"
+                className="flex-1 min-w-0 text-left space-y-1.5 cursor-pointer logan-focus-ring rounded-[6px] py-0.5"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                    {item.title}
-                  </span>
-                  <span className="text-xs text-[var(--text-muted)] tabular-nums shrink-0">
-                    {formatRelativeOrDate(item.createdAt)}
-                  </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <SeverityBadge severity={item.severity} />
+                  <Badge tone="neutral">{item.category}</Badge>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-secondary)]">
-                  <SeverityBadge severity={item.severity} />
-                  <span>{item.category}</span>
+                <div className="text-[14.5px] font-semibold text-[var(--text-primary)] leading-snug break-words">
+                  {item.title}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                  <span>{formatRelativeOrDate(item.createdAt)}</span>
                   <span aria-hidden="true">·</span>
                   <span>
                     {formatInferenceSource(item.inferenceSource, item.localEngine, item.modelName)}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {item.redactionCount} redaction{item.redactionCount === 1 ? '' : 's'}
                   </span>
                 </div>
               </button>
@@ -214,7 +234,7 @@ export function HistoryScreen({
                 type="button"
                 onClick={() => setPendingDeleteId(item.id)}
                 aria-label={`Delete analysis ${item.title}`}
-                className="min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px] inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-red-600 dark:hover:text-red-400 active:bg-[var(--bg-elevated)] shrink-0 cursor-pointer transition-colors"
+                className="min-h-[44px] min-w-[44px] lg:min-h-[38px] lg:min-w-[38px] inline-flex items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:text-[var(--status-error)] hover:bg-[var(--status-error-soft)] active:bg-[var(--status-error-soft)] logan-focus-ring shrink-0 cursor-pointer transition-colors"
               >
                 <Trash2 className="w-4 h-4" aria-hidden="true" />
               </button>
