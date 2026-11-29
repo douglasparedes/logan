@@ -21,9 +21,9 @@ export function MobileNav({ currentRoute, activeSection, onNavigate }: MobileNav
   return (
     <nav
       aria-label="Mobile bottom navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-safe pb-[max(0.5rem,env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px))]"
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-safe pb-[max(0.5rem,env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px))]"
     >
-      <div className="min-h-[60px] pt-1.5 px-3 flex items-center justify-between gap-2">
+      <div className="min-h-[60px] pt-1.5 px-3 sm:px-5 flex items-center justify-between gap-2 max-w-2xl mx-auto">
         <div className="flex-1 grid grid-cols-3">
           {MOBILE_TABS.map((item) => {
             const Icon = item.icon;
@@ -42,7 +42,12 @@ export function MobileNav({ currentRoute, activeSection, onNavigate }: MobileNav
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Icon className="w-[18px] h-[18px]" aria-hidden="true" />
+                <Icon
+                  className={`w-[18px] h-[18px] ${
+                    active ? 'drop-shadow-[0_0_6px_var(--ring-accent)]' : ''
+                  }`}
+                  aria-hidden="true"
+                />
                 <span className="whitespace-nowrap leading-none">{item.label}</span>
               </button>
             );

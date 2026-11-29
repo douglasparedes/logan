@@ -30,7 +30,7 @@ export function ToastBanner({
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-[calc(4.85rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] md:bottom-5 right-4 left-4 md:left-auto md:max-w-md z-[45] flex items-center justify-between gap-2 pl-3.5 pr-1.5 py-2 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[13px] text-[var(--text-primary)]"
+      className="fixed bottom-[calc(4.85rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] lg:bottom-5 right-4 left-4 lg:left-auto lg:max-w-md z-[45] flex items-center justify-between gap-2 pl-3.5 pr-1.5 py-2 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[13px] text-[var(--text-primary)]"
     >
       <div className="flex items-start gap-2.5 min-w-0 py-1">
         {icon}

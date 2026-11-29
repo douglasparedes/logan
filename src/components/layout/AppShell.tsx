@@ -35,7 +35,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   return (
-    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col md:flex-row">
+    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col lg:flex-row">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[70] focus:px-3 focus:py-2 focus:rounded-[8px] focus:bg-[var(--bg-surface)] focus:border focus:border-[var(--accent-primary)] focus:text-xs focus:font-medium focus:text-[var(--text-primary)]"
@@ -46,16 +46,16 @@ export function AppShell({
       <Sidebar currentRoute={currentRoute} activeSection={activeSection} onNavigate={onNavigate} />
 
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Safe-area-aware mobile top bar */}
-        <header className="md:hidden sticky top-0 z-30 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] pt-safe px-safe">
-          <div className="min-h-[56px] px-2.5 flex items-center justify-between gap-2">
+        {/* Safe-area-aware mobile & tablet top bar (<1024px) */}
+        <header className="lg:hidden sticky top-0 z-30 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] pt-safe px-safe">
+          <div className="min-h-[56px] px-3 sm:px-5 flex items-center justify-between gap-2">
             {onMobileBack ? (
               <div className="flex items-center gap-1 min-w-0">
                 <button
                   type="button"
                   onClick={onMobileBack}
                   aria-label="Go back"
-                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] logan-focus-ring cursor-pointer shrink-0 transition-colors"
+                  className="min-h-[44px] min-w-[44px] -ml-1.5 inline-flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] logan-focus-ring cursor-pointer shrink-0 transition-colors"
                 >
                   <ChevronLeft className="w-5 h-5" aria-hidden="true" />
                 </button>
@@ -67,7 +67,7 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => onNavigate('dashboard')}
-                className="min-h-[44px] px-2 flex items-center gap-2.5 rounded-[8px] whitespace-nowrap shrink-0 logan-focus-ring active:bg-[var(--bg-elevated)] cursor-pointer transition-colors"
+                className="min-h-[44px] px-1.5 -ml-1.5 flex items-center gap-2.5 rounded-[8px] whitespace-nowrap shrink-0 logan-focus-ring active:bg-[var(--bg-elevated)] cursor-pointer transition-colors"
               >
                 <Mark />
                 <Wordmark />
@@ -77,7 +77,7 @@ export function AppShell({
             {pipelineStep ? (
               <div
                 aria-label={`Step ${pipelineStep} of 3`}
-                className="pr-1.5 flex items-center gap-2 shrink-0"
+                className="flex items-center gap-2 shrink-0"
               >
                 <div className="flex items-center gap-1" aria-hidden="true">
                   {PIPELINE_STEPS.map((s) => {
@@ -104,7 +104,7 @@ export function AppShell({
             ) : (
               mobileTitle &&
               !onMobileBack && (
-                <span className="pr-2 font-mono text-[11px] uppercase tracking-[0.07em] text-[var(--text-muted)] truncate">
+                <span className="font-mono text-[11px] uppercase tracking-[0.07em] text-[var(--text-muted)] truncate">
                   {mobileTitle}
                 </span>
               )
@@ -115,12 +115,12 @@ export function AppShell({
         <main
           id="main-content"
           tabIndex={-1}
-          className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 md:py-8 px-safe focus:outline-none ${
-            wide ? 'max-w-[1220px]' : 'max-w-4xl'
+          className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 lg:py-8 px-safe focus:outline-none ${
+            wide ? 'max-w-[1240px]' : 'max-w-4xl'
           } ${
             hideMobileNav
-              ? 'pb-[calc(6.75rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))]'
-              : 'pb-[calc(6rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))]'
+              ? 'pb-[calc(7rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] lg:pb-10'
+              : 'pb-[calc(6rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] lg:pb-10'
           }`}
         >
           {children}

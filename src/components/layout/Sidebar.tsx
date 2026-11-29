@@ -30,7 +30,7 @@ export function Sidebar({ currentRoute, activeSection, onNavigate }: SidebarProp
   return (
     <aside
       aria-label="Primary desktop navigation"
-      className="hidden md:flex md:flex-col md:w-[220px] md:shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] min-h-dvh sticky top-0 h-dvh"
+      className="hidden lg:flex lg:flex-col lg:w-[224px] lg:shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] min-h-dvh sticky top-0 h-dvh"
     >
       <div className="px-5 h-16 flex items-center gap-2.5">
         <Mark />
@@ -42,7 +42,7 @@ export function Sidebar({ currentRoute, activeSection, onNavigate }: SidebarProp
           type="button"
           onClick={() => onNavigate('new-analysis')}
           aria-current={newAnalysisActive ? 'page' : undefined}
-          className="logan-btn-primary logan-focus-ring w-full min-h-[40px] px-3.5 inline-flex items-center justify-center gap-2 rounded-[9px] text-[13px] font-semibold whitespace-nowrap cursor-pointer active:translate-y-[0.5px] select-none"
+          className="logan-btn-primary logan-focus-ring w-full min-h-[42px] px-3.5 inline-flex items-center justify-center gap-2 rounded-[9px] text-[13px] font-semibold whitespace-nowrap cursor-pointer active:translate-y-[0.5px] select-none"
         >
           <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>New analysis</span>
