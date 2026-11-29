@@ -12,7 +12,7 @@ export interface SelectProps extends ComponentPropsWithRef<'select'> {
 export function Select({ options, children, className = '', ...props }: SelectProps) {
   return (
     <select
-      className={`min-h-[44px] md:min-h-[36px] px-3 py-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm md:text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#0e7c66] dark:focus:border-[#259d84] focus-visible:ring-1 focus-visible:ring-[#0e7c66] dark:focus-visible:ring-[#259d84] transition-colors cursor-pointer ${className}`}
+      className={`min-h-[48px] md:min-h-[40px] px-3 py-1.5 rounded-[9px] bg-[var(--bg-surface)] dark:bg-[var(--bg-well)] border border-[var(--border-strong)] text-sm md:text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)] focus-visible:shadow-[0_0_0_3px_var(--ring-accent)] transition-colors cursor-pointer ${className}`}
       {...props}
     >
       {options

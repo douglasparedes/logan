@@ -1,4 +1,4 @@
-import { Cpu, Download, Loader2, ShieldCheck } from 'lucide-react';
+import { Download, Loader2, ShieldCheck, Smartphone } from 'lucide-react';
 import {
   RuntimeAvailabilityStatus,
   type RuntimeStatus,
@@ -109,12 +109,17 @@ export function StatusIndicator({ status }: { status: RuntimeStatus | null }) {
 
   const dotClass =
     info.tone === 'ready'
-      ? 'bg-[#0e7c66] dark:bg-[#259d84]'
-      : info.tone === 'action'
-        ? 'bg-amber-500'
-        : info.tone === 'warning'
-          ? 'bg-amber-500'
-          : 'bg-[var(--text-muted)]';
+      ? 'logan-dot-ok'
+      : info.tone === 'action' || info.tone === 'warning'
+        ? 'bg-[var(--status-warn)]'
+        : 'bg-[var(--text-muted)]';
+
+  const tileClass =
+    info.tone === 'ready'
+      ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[color-mix(in_srgb,var(--accent-primary)_28%,transparent)]'
+      : info.tone === 'action' || info.tone === 'warning'
+        ? 'bg-[var(--status-warn-soft)] text-[var(--status-warn)] border-[color-mix(in_srgb,var(--status-warn)_28%,transparent)]'
+        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]';
 
   const Icon =
     status?.availability === RuntimeAvailabilityStatus.DOWNLOADING ||
@@ -124,7 +129,7 @@ export function StatusIndicator({ status }: { status: RuntimeStatus | null }) {
         ? Download
         : status?.availability === RuntimeAvailabilityStatus.AVAILABLE ||
             status?.availability === RuntimeAvailabilityStatus.FALLBACK_MODEL_READY
-          ? Cpu
+          ? Smartphone
           : ShieldCheck;
 
   const isSpinning =
@@ -133,18 +138,18 @@ export function StatusIndicator({ status }: { status: RuntimeStatus | null }) {
 
   return (
     <div className="flex items-start gap-3 min-w-0">
-      <div className="w-8 h-8 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 mt-0.5">
+      <div
+        className={`w-9 h-9 rounded-[9px] border flex items-center justify-center shrink-0 mt-0.5 ${tileClass}`}
+      >
         <Icon
-          className={`w-4 h-4 text-[#0e7c66] dark:text-[#259d84] ${
-            isSpinning ? 'animate-spin' : ''
-          }`}
+          className={`w-[18px] h-[18px] ${isSpinning ? 'animate-spin' : ''}`}
           aria-hidden="true"
         />
       </div>
-      <div className="min-w-0 space-y-0.5">
+      <div className="min-w-0 space-y-1">
         <div className="flex items-center gap-2">
           <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} aria-hidden="true" />
-          <span className="text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] truncate">
+          <span className="text-[13px] font-semibold text-[var(--text-primary)] leading-snug">
             {info.stateLabel}
           </span>
         </div>

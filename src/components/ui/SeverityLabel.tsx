@@ -1,96 +1,84 @@
-import {
-  AlertCircle,
-  AlertTriangle,
-  Cloud,
-  Cpu,
-  Info,
-  Lock,
-  ShieldAlert,
-} from 'lucide-react';
+import { Cloud, Lock, Smartphone } from 'lucide-react';
 import {
   InferenceSource,
   SeverityLevel,
   type LocalAiEngine,
 } from '../../core/domain/types';
 
-export function SeverityText({ severity }: { severity: SeverityLevel }) {
+interface SeverityMeta {
+  label: string;
+  shapeClass: string;
+  textClass: string;
+  badgeClass: string;
+}
+
+function getSeverityMeta(severity: SeverityLevel): SeverityMeta {
   switch (severity) {
     case SeverityLevel.CRITICAL:
-      return (
-        <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 dark:text-red-400 whitespace-nowrap">
-          <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          Critical
-        </span>
-      );
+      return {
+        label: 'Critical',
+        shapeClass: 'logan-sev-shape logan-sev-crit',
+        textClass: 'text-[var(--status-error)]',
+        badgeClass:
+          'bg-[var(--status-error-soft)] text-[var(--status-error)] border border-[color-mix(in_srgb,var(--status-error)_26%,transparent)]',
+      };
     case SeverityLevel.HIGH:
-      return (
-        <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 dark:text-red-400 whitespace-nowrap">
-          <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          High
-        </span>
-      );
+      return {
+        label: 'High',
+        shapeClass: 'logan-sev-shape logan-sev-high',
+        textClass: 'text-[var(--status-high)]',
+        badgeClass:
+          'bg-[var(--status-high-soft)] text-[var(--status-high)] border border-[color-mix(in_srgb,var(--status-high)_26%,transparent)]',
+      };
     case SeverityLevel.MEDIUM:
-      return (
-        <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 dark:text-amber-400 whitespace-nowrap">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          Medium
-        </span>
-      );
+      return {
+        label: 'Medium',
+        shapeClass: 'logan-sev-shape logan-sev-med',
+        textClass: 'text-[var(--status-warn)]',
+        badgeClass:
+          'bg-[var(--status-warn-soft)] text-[var(--status-warn)] border border-[color-mix(in_srgb,var(--status-warn)_26%,transparent)]',
+      };
     case SeverityLevel.LOW:
-      return (
-        <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] whitespace-nowrap">
-          <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          Low
-        </span>
-      );
+      return {
+        label: 'Low',
+        shapeClass: 'logan-sev-shape logan-sev-low',
+        textClass: 'text-[var(--status-info)]',
+        badgeClass:
+          'bg-[var(--status-info-soft)] text-[var(--status-info)] border border-[color-mix(in_srgb,var(--status-info)_24%,transparent)]',
+      };
     default:
-      return (
-        <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] whitespace-nowrap">
-          <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          Info
-        </span>
-      );
+      return {
+        label: 'Info',
+        shapeClass: 'logan-sev-shape logan-sev-info',
+        textClass: 'text-[var(--text-muted)]',
+        badgeClass:
+          'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
+      };
   }
 }
 
+export function SeverityText({ severity }: { severity: SeverityLevel }) {
+  const meta = getSeverityMeta(severity);
+  return (
+    <span
+      className={`inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.09em] whitespace-nowrap ${meta.textClass}`}
+    >
+      <span className={meta.shapeClass} aria-hidden="true" />
+      <span>{meta.label}</span>
+    </span>
+  );
+}
+
 export function SeverityBadge({ severity }: { severity: SeverityLevel }) {
-  switch (severity) {
-    case SeverityLevel.CRITICAL:
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-semibold bg-red-500/14 text-red-700 dark:text-red-300 border border-red-500/25 whitespace-nowrap">
-          <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          Critical
-        </span>
-      );
-    case SeverityLevel.HIGH:
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-semibold bg-red-500/12 text-red-700 dark:text-red-300 border border-red-500/20 whitespace-nowrap">
-          <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          High
-        </span>
-      );
-    case SeverityLevel.MEDIUM:
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-semibold bg-amber-500/14 text-amber-800 dark:text-amber-300 border border-amber-500/25 whitespace-nowrap">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          Medium
-        </span>
-      );
-    case SeverityLevel.LOW:
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] whitespace-nowrap">
-          <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          Low
-        </span>
-      );
-    default:
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] whitespace-nowrap">
-          <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          Info
-        </span>
-      );
-  }
+  const meta = getSeverityMeta(severity);
+  return (
+    <span
+      className={`inline-flex items-center gap-2 min-h-[22px] px-2 py-0.5 rounded-[5px] font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] whitespace-nowrap ${meta.badgeClass}`}
+    >
+      <span className={meta.shapeClass} aria-hidden="true" />
+      <span>{meta.label}</span>
+    </span>
+  );
 }
 
 export function formatInferenceSource(
@@ -127,23 +115,23 @@ export function InferenceSourceBadge({
   localEngine?: LocalAiEngine;
   modelName?: string | null;
 }) {
+  const isCloud = source === InferenceSource.IN_CLOUD;
   const Icon =
     source === InferenceSource.ON_DEVICE
-      ? Cpu
-      : source === InferenceSource.IN_CLOUD
+      ? Smartphone
+      : isCloud
         ? Cloud
         : Lock;
 
   return (
-    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] whitespace-nowrap">
-      <Icon
-        className={`w-3.5 h-3.5 shrink-0 ${
-          source === InferenceSource.IN_CLOUD
-            ? 'text-amber-600 dark:text-amber-400'
-            : 'text-[#0e7c66] dark:text-[#259d84]'
-        }`}
-        aria-hidden="true"
-      />
+    <span
+      className={`inline-flex items-center gap-1.5 min-h-[22px] px-2 py-0.5 rounded-[5px] text-[11px] font-semibold tracking-[0.01em] whitespace-nowrap border ${
+        isCloud
+          ? 'bg-[var(--status-info-soft)] text-[var(--status-info)] border-[color-mix(in_srgb,var(--status-info)_24%,transparent)]'
+          : 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[color-mix(in_srgb,var(--accent-primary)_24%,transparent)]'
+      }`}
+    >
+      <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       <span>{formatInferenceSource(source, localEngine, modelName)}</span>
     </span>
   );

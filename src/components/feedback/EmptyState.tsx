@@ -11,8 +11,8 @@ export interface EmptyStateProps {
 
 export function EmptyState({ icon, title, description, actionLabel, onAction }: EmptyStateProps) {
   return (
-    <div className="rounded-md border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 py-11 px-5 text-center space-y-3">
-      <div className="w-10 h-10 rounded-lg bg-[var(--bg-elevated)] mx-auto flex items-center justify-center text-[var(--text-secondary)]">
+    <div className="rounded-[12px] border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] py-10 px-5 text-center space-y-3">
+      <div className="w-10 h-10 rounded-[9px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] mx-auto flex items-center justify-center text-[var(--text-secondary)]">
         {icon}
       </div>
       <div className="space-y-1 max-w-sm mx-auto">

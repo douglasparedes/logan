@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type BadgeTone = 'neutral' | 'accent' | 'warning' | 'danger';
+export type BadgeTone = 'neutral' | 'accent' | 'warning' | 'danger' | 'info' | 'ok' | 'outline';
 
 export interface BadgeProps {
   tone?: BadgeTone;
@@ -13,11 +13,15 @@ const TONE_CLASSES: Record<BadgeTone, string> = {
   neutral:
     'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
   accent:
-    'bg-[#0e7c66]/12 text-[#0e7c66] dark:bg-[#259d84]/15 dark:text-[#259d84] border border-[#0e7c66]/20 dark:border-[#259d84]/25',
+    'bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[color-mix(in_srgb,var(--accent-primary)_24%,transparent)]',
+  ok: 'bg-[var(--status-ok-soft)] text-[var(--status-ok)] border border-[color-mix(in_srgb,var(--status-ok)_24%,transparent)]',
   warning:
-    'bg-amber-500/12 text-amber-800 dark:text-amber-300 border border-amber-500/25',
+    'bg-[var(--status-warn-soft)] text-[var(--status-warn)] border border-[color-mix(in_srgb,var(--status-warn)_26%,transparent)]',
   danger:
-    'bg-red-500/12 text-red-700 dark:text-red-300 border border-red-500/25',
+    'bg-[var(--status-error-soft)] text-[var(--status-error)] border border-[color-mix(in_srgb,var(--status-error)_26%,transparent)]',
+  info: 'bg-[var(--status-info-soft)] text-[var(--status-info)] border border-[color-mix(in_srgb,var(--status-info)_24%,transparent)]',
+  outline:
+    'bg-transparent text-[var(--text-secondary)] border border-[var(--border-strong)]',
 };
 
 export function Badge({
@@ -28,7 +32,7 @@ export function Badge({
 }: BadgeProps) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap ${
+      className={`inline-flex items-center gap-1.5 min-h-[22px] px-2 py-0.5 rounded-[5px] text-[11px] font-semibold tracking-[0.01em] whitespace-nowrap ${
         mono ? 'font-mono' : ''
       } ${TONE_CLASSES[tone]} ${className}`}
     >
