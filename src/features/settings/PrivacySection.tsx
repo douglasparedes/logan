@@ -59,7 +59,7 @@ function SwitchControl({
           className={`absolute top-[2px] left-[2px] w-[18px] h-[18px] rounded-full transition-transform duration-150 ${
             checked
               ? 'translate-x-5 bg-[var(--on-accent)]'
-              : 'translate-x-0 bg-[var(--text-secondary)]'
+              : 'translate-x-0 bg-[var(--bg-surface)] dark:bg-[var(--text-secondary)] border border-[var(--border-strong)] dark:border-transparent'
           }`}
         />
       </span>

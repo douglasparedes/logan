@@ -126,18 +126,23 @@ export function DashboardScreen({
           </Button>
           <div className="grid grid-cols-2 sm:flex items-center gap-2.5">
             {!aiReady && (
-              <Button size="lg" variant="secondary" onClick={onOpenAiSetup} className="w-full sm:w-auto">
-                <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">Set up AI runtime</span>
+              <Button
+                size="lg"
+                variant="secondary"
+                onClick={onOpenAiSetup}
+                className="w-full sm:w-auto px-2.5 sm:px-5 text-xs sm:text-sm"
+              >
+                <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
+                <span>Set up AI runtime</span>
               </Button>
             )}
             <Button
               size="lg"
               variant="secondary"
               onClick={onOpenHistory}
-              className={`w-full sm:w-auto ${aiReady ? 'col-span-2 sm:col-span-1' : ''}`}
+              className={`w-full sm:w-auto px-2.5 sm:px-5 text-xs sm:text-sm ${aiReady ? 'col-span-2 sm:col-span-1' : ''}`}
             >
-              <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
               <span>View history</span>
             </Button>
           </div>

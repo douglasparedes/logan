@@ -171,28 +171,28 @@ export function LogInputScreen({
             variant="secondary"
             size="md"
             onClick={() => fileInputRef.current?.click()}
-            className="w-full sm:w-auto px-2.5 sm:px-4"
+            className="w-full sm:w-auto flex-col sm:flex-row gap-1 sm:gap-2 min-h-[54px] sm:min-h-[44px] py-2 px-2 sm:px-4 text-[11.5px] sm:text-[13.5px]"
           >
             <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">Import file</span>
+            <span>Import file</span>
           </Button>
           <Button
             variant="secondary"
             size="md"
             onClick={handlePasteFromClipboard}
-            className="w-full sm:w-auto px-2.5 sm:px-4"
+            className="w-full sm:w-auto flex-col sm:flex-row gap-1 sm:gap-2 min-h-[54px] sm:min-h-[44px] py-2 px-2 sm:px-4 text-[11.5px] sm:text-[13.5px]"
           >
             <ClipboardPaste className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">Paste</span>
+            <span>Paste</span>
           </Button>
           <Button
             variant="secondary"
             size="md"
             onClick={() => setShowSamples(true)}
-            className="w-full sm:w-auto px-2.5 sm:px-4"
+            className="w-full sm:w-auto flex-col sm:flex-row gap-1 sm:gap-2 min-h-[54px] sm:min-h-[44px] py-2 px-2 sm:px-4 text-[11.5px] sm:text-[13.5px]"
           >
             <List className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">Sample logs</span>
+            <span>Sample logs</span>
           </Button>
         </div>
 

@@ -112,19 +112,21 @@ export function AppShell({
           </div>
         </header>
 
-        <main
-          id="main-content"
-          tabIndex={-1}
-          className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 lg:py-8 px-safe focus:outline-none ${
-            wide ? 'max-w-[1240px]' : 'max-w-4xl'
-          } ${
-            hideMobileNav
-              ? 'pb-[calc(7rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] lg:pb-10'
-              : 'pb-[calc(6rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] lg:pb-10'
-          }`}
-        >
-          {children}
-        </main>
+        <div className="flex-1 flex flex-col px-safe min-w-0">
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 lg:py-8 focus:outline-none ${
+              wide ? 'max-w-[1240px]' : 'max-w-4xl'
+            } ${
+              hideMobileNav
+                ? 'pb-[calc(7rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] lg:pb-10'
+                : 'pb-[calc(6rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] lg:pb-10'
+            }`}
+          >
+            {children}
+          </main>
+        </div>
       </div>
 
       {!hideMobileNav && (

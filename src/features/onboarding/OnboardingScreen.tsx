@@ -26,14 +26,15 @@ export function OnboardingScreen({
     runtimeStatus?.availability === RuntimeAvailabilityStatus.DOWNLOADING;
 
   return (
-    <div className="relative min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col justify-center px-5 py-8 sm:py-12 pt-safe pb-safe overflow-x-hidden">
+    <div className="relative min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col pt-safe pb-safe px-safe overflow-x-hidden">
       {/* Faint dot-grid exclusively behind the Onboarding header */}
       <div
         aria-hidden="true"
         className="logan-dots pointer-events-none absolute inset-x-0 top-0 h-[300px]"
       />
 
-      <div className="relative z-10 w-full max-w-lg mx-auto space-y-7">
+      <div className="relative z-10 flex-1 flex flex-col justify-center px-5 py-8 sm:py-12">
+        <div className="w-full max-w-lg mx-auto space-y-7">
         {/* Identity */}
         <div className="flex flex-wrap items-center gap-2.5">
           <Mark />
@@ -164,6 +165,7 @@ export function OnboardingScreen({
             Privacy guarantee: Raw logs and detected secret values stay on your device by default
             and are never sent to external services without explicit permission.
           </p>
+        </div>
         </div>
       </div>
     </div>

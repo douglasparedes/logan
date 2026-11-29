@@ -303,79 +303,87 @@ export function AiSetupScreen({
         onUpdateSettings={onUpdateSettings}
       />
 
-      {/* Runtime Integration Cards (1-col mobile/tablet → 2-col desktop grid) */}
+      {/* Runtime Integration Cards (1-col mobile/tablet → balanced 2-col desktop grid) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-        <GeminiNanoSection
-          isAndroid={isAndroid}
-          runtimeStatus={runtimeStatus}
-          nanoAvailable={nanoAvailable}
-          nanoDownloadable={nanoDownloadable}
-          nanoDownloading={nanoDownloading}
-          nanoProgress={nanoProgress}
-          showAiCoreTroubleshooting={showAiCoreTroubleshooting}
-          isWarmingUp={isWarmingUp}
-          isRefreshing={isRefreshing}
-          onDownloadAndPrepare={handleDownloadAndPrepare}
-          onWarmUp={handleWarmUp}
-          onRefresh={handleRefresh}
-          onOpenAiCorePlayStore={onOpenAiCorePlayStore}
-        />
+        <div className="lg:col-start-1 lg:row-start-1 min-w-0">
+          <GeminiNanoSection
+            isAndroid={isAndroid}
+            runtimeStatus={runtimeStatus}
+            nanoAvailable={nanoAvailable}
+            nanoDownloadable={nanoDownloadable}
+            nanoDownloading={nanoDownloading}
+            nanoProgress={nanoProgress}
+            showAiCoreTroubleshooting={showAiCoreTroubleshooting}
+            isWarmingUp={isWarmingUp}
+            isRefreshing={isRefreshing}
+            onDownloadAndPrepare={handleDownloadAndPrepare}
+            onWarmUp={handleWarmUp}
+            onRefresh={handleRefresh}
+            onOpenAiCorePlayStore={onOpenAiCorePlayStore}
+          />
+        </div>
 
         {isAndroid && !nanoAvailable && (
-          <GemmaFallbackSection
-            runtimeStatus={runtimeStatus}
-            gemmaReady={gemmaReady}
-            localDownloading={localDownloading}
-            isImportingLocal={isImportingLocal}
-            isWarmingUp={isWarmingUp}
-            localModelProgress={localModelProgress}
-            gemmaProgress={gemmaProgress}
-            gemmaError={gemmaError}
-            hfTokenInput={hfTokenInput}
-            showHfToken={showHfToken}
-            onChangeHfToken={setHfTokenInput}
-            onToggleShowHfToken={() => setShowHfToken((s) => !s)}
-            onOpenExternalUrl={onOpenExternalUrl}
-            onOpenGuide={() => setGemmaGuideOpen(true)}
-            onDownload={() => executeGemmaDownload()}
-            onImport={handleImportLocal}
-            onWarmUp={handleWarmUp}
-            onDelete={onDeleteLocalModel}
-          />
+          <div className="lg:col-start-1 min-w-0">
+            <GemmaFallbackSection
+              runtimeStatus={runtimeStatus}
+              gemmaReady={gemmaReady}
+              localDownloading={localDownloading}
+              isImportingLocal={isImportingLocal}
+              isWarmingUp={isWarmingUp}
+              localModelProgress={localModelProgress}
+              gemmaProgress={gemmaProgress}
+              gemmaError={gemmaError}
+              hfTokenInput={hfTokenInput}
+              showHfToken={showHfToken}
+              onChangeHfToken={setHfTokenInput}
+              onToggleShowHfToken={() => setShowHfToken((s) => !s)}
+              onOpenExternalUrl={onOpenExternalUrl}
+              onOpenGuide={() => setGemmaGuideOpen(true)}
+              onDownload={() => executeGemmaDownload()}
+              onImport={handleImportLocal}
+              onWarmUp={handleWarmUp}
+              onDelete={onDeleteLocalModel}
+            />
+          </div>
         )}
 
-        <FirebaseLogicSection
-          isAndroid={isAndroid}
-          firebaseStatus={firebaseStatus}
-          firebaseHybridReady={firebaseHybridReady}
-          option2AppCheckReady={option2AppCheckReady}
-          activeCloudModel={activeCloudModel}
-          fbConfigInput={fbConfigInput}
-          siteKeyInput={siteKeyInput}
-          debugTokenInput={debugTokenInput}
-          isConnectingFirebase={isConnectingFirebase}
-          fbError={fbError}
-          fbSuccess={fbSuccess}
-          onChangeFbConfig={setFbConfigInput}
-          onChangeSiteKey={setSiteKeyInput}
-          onChangeDebugToken={setDebugTokenInput}
-          onSaveFirebaseWeb={handleSaveFirebaseWeb}
-        />
+        <div className="lg:col-start-2 lg:row-start-1 lg:row-span-3 min-w-0">
+          <FirebaseLogicSection
+            isAndroid={isAndroid}
+            firebaseStatus={firebaseStatus}
+            firebaseHybridReady={firebaseHybridReady}
+            option2AppCheckReady={option2AppCheckReady}
+            activeCloudModel={activeCloudModel}
+            fbConfigInput={fbConfigInput}
+            siteKeyInput={siteKeyInput}
+            debugTokenInput={debugTokenInput}
+            isConnectingFirebase={isConnectingFirebase}
+            fbError={fbError}
+            fbSuccess={fbSuccess}
+            onChangeFbConfig={setFbConfigInput}
+            onChangeSiteKey={setSiteKeyInput}
+            onChangeDebugToken={setDebugTokenInput}
+            onSaveFirebaseWeb={handleSaveFirebaseWeb}
+          />
+        </div>
 
-        <GeminiApiKeySection
-          activeCloudModel={activeCloudModel}
-          hasSavedKey={hasSavedKey}
-          apiKeyInput={apiKeyInput}
-          showKey={showKey}
-          isVerifyingKey={isVerifyingKey}
-          keyError={keyError}
-          keySuccess={keySuccess}
-          onChangeApiKey={setApiKeyInput}
-          onToggleShowKey={() => setShowKey((prev) => !prev)}
-          onVerifyAndSave={handleVerifyAndSaveKey}
-          onRemoveKey={handleRemoveKey}
-          onOpenExternalUrl={onOpenExternalUrl}
-        />
+        <div className="lg:col-start-1 min-w-0">
+          <GeminiApiKeySection
+            activeCloudModel={activeCloudModel}
+            hasSavedKey={hasSavedKey}
+            apiKeyInput={apiKeyInput}
+            showKey={showKey}
+            isVerifyingKey={isVerifyingKey}
+            keyError={keyError}
+            keySuccess={keySuccess}
+            onChangeApiKey={setApiKeyInput}
+            onToggleShowKey={() => setShowKey((prev) => !prev)}
+            onVerifyAndSave={handleVerifyAndSaveKey}
+            onRemoveKey={handleRemoveKey}
+            onOpenExternalUrl={onOpenExternalUrl}
+          />
+        </div>
       </div>
 
       {/* Privacy guarantee line */}

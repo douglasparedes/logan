@@ -19,7 +19,7 @@ export function TermReadout({
 }) {
   return (
     <div
-      className={`surface-well font-mono text-xs px-3.5 py-3 flex flex-col gap-2 ${className}`}
+      className={`surface-well font-mono text-[11.5px] sm:text-xs px-3.5 py-3 flex flex-col gap-2 ${className}`}
     >
       {children}
     </div>
@@ -36,10 +36,13 @@ export function TermRow({
   dotTone?: TermDotTone;
 }) {
   return (
-    <div className="flex items-center gap-2.5 text-[var(--text-muted)] min-w-0">
-      <span className={`w-2 h-2 rounded-full shrink-0 ${DOT_CLASSES[dotTone]}`} aria-hidden="true" />
+    <div className="flex items-start gap-2.5 text-[var(--text-muted)] min-w-0">
+      <span
+        className={`w-2 h-2 rounded-full shrink-0 mt-[5px] ${DOT_CLASSES[dotTone]}`}
+        aria-hidden="true"
+      />
       <span className="shrink-0">{label}</span>
-      <span className="ml-auto font-medium text-[var(--text-primary)] text-right truncate">
+      <span className="ml-auto font-medium text-[var(--text-primary)] text-right break-words min-w-0">
         {value}
       </span>
     </div>
