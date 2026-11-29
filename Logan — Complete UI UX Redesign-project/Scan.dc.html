@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Local security scan</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./logan.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="lg scr">
+  <div class="top">
+    <a class="ibtn" href="LogInput.dc.html" aria-label="Back to log"><i class="ic i-cl" aria-hidden="true"></i></a>
+    <h1>Local security scan</h1>
+    <span class="bd">Step 2 of 5</span>
+  </div>
+  <div class="body">
+    <div class="al ac"><i class="ic i-lock" aria-hidden="true"></i><div><b>Deterministic, on this device.</b> Pattern rules, not AI. No network used.</div></div>
+
+    <div class="list">
+      <div class="li"><span class="stepn done"><i class="ic s i-check" aria-hidden="true"></i></span><div class="g"><div class="tt">Reading input</div></div><span class="meta">1,284 lines</span></div>
+      <div class="li"><span class="stepn done"><i class="ic s i-check" aria-hidden="true"></i></span><div class="g"><div class="tt">Parsing structure</div></div><span class="meta">text · ISO timestamps</span></div>
+      <div class="li"><span class="stepn done"><i class="ic s i-check" aria-hidden="true"></i></span><div class="g"><div class="tt">Detecting secrets</div></div><span class="meta">5 found</span></div>
+      <div class="li"><span class="stepn done"><i class="ic s i-check" aria-hidden="true"></i></span><div class="g"><div class="tt">Sanitizing content</div></div><span class="meta">5 masked</span></div>
+    </div>
+
+    <div class="sec">
+      <span class="h2">Scan summary</span>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div class="card" style="padding:12px"><div class="lbl">Lines</div><div class="mono" style="font-size:20px;font-weight:500">1,284</div></div>
+        <div class="card" style="padding:12px"><div class="lbl">Error lines</div><div class="mono erc" style="font-size:20px;font-weight:500">37</div></div>
+        <div class="card" style="padding:12px"><div class="lbl">Primary category</div><div style="font-size:15px;font-weight:600;margin-top:2px">Database</div></div>
+        <div class="card" style="padding:12px"><div class="lbl">Potential exposures</div><div class="mono wnc" style="font-size:20px;font-weight:500">5</div></div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <span class="h2">Exposure categories</span>
+      <div class="list">
+        <div class="li" style="min-height:44px"><div class="g tt">Database URL</div><span class="mono">1</span></div>
+        <div class="li" style="min-height:44px"><div class="g tt">Bearer Token</div><span class="mono">1</span></div>
+        <div class="li" style="min-height:44px"><div class="g tt">Email Address</div><span class="mono">1</span></div>
+        <div class="li" style="min-height:44px"><div class="g tt">Private IP Address</div><span class="mono">1</span></div>
+        <div class="li" style="min-height:44px"><div class="g tt">Custom Pattern</div><span class="mono">1</span></div>
+      </div>
+    </div>
+    <div class="al wn"><i class="ic i-info" aria-hidden="true"></i><div>Automated detection cannot guarantee every secret is found. Review the log before analysis.</div></div>
+  </div>
+  <div class="foot">
+    <a class="btn pri blk" href="Redaction.dc.html" style="min-height:52px">Review redactions</a>
+    <a class="btn ter blk" href="LogInput.dc.html" style="min-height:44px">Back to log</a>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

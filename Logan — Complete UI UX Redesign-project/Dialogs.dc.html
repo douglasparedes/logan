@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Destructive confirmation</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./logan.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="lg scr">
+  <div class="top"><h1>Settings &amp; privacy</h1></div>
+  <div class="body" style="opacity:.5;gap:10px">
+    <div class="card"><b>Local data</b><div class="cap">3 saved reports · 412 KB</div></div>
+    <div class="card"><b>Custom redaction patterns</b><div class="cap">1 pattern</div></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="sheet" style="gap:14px">
+    <div class="grab"></div>
+    <div class="row"><div class="ico er"><i class="ic i-trash" aria-hidden="true"></i></div><h2 style="font-size:17px;font-weight:600">Delete all local data?</h2></div>
+    <p class="t2" style="font-size:13.5px">This permanently removes on this device:</p>
+    <div class="list"><div class="li" style="min-height:40px"><span class="g">3 saved reports</span></div><div class="li" style="min-height:40px"><span class="g">Redaction records and custom patterns</span></div><div class="li" style="min-height:40px"><span class="g">Saved settings and API keys</span></div></div>
+    <div class="al wn"><i class="ic i-warn" aria-hidden="true"></i><div>Not the same as <b>Clear history</b>, which keeps settings. Synced cloud reports are not deleted here. <a href="Settings.dc.html">Export data first</a></div></div>
+    <div class="fld"><label for="c">Type DELETE to confirm</label><div class="inp err"><input id="c" value="DEL"></div></div>
+    <button class="btn dng solid blk off" disabled>Delete everything</button>
+    <a class="btn blk" href="Settings.dc.html">Cancel</a>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

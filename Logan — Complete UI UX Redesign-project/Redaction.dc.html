@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Redaction review</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./logan.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="lg scr">
+  <div class="top">
+    <a class="ibtn" href="Scan.dc.html" aria-label="Back"><i class="ic i-cl" aria-hidden="true"></i></a>
+    <h1>Review sensitive data</h1>
+    <span class="bd">Step 3 of 5</span>
+  </div>
+  <div class="body" style="gap:12px">
+    <div class="card" style="display:flex;gap:12px;align-items:center;padding:12px">
+      <div class="ico ac"><i class="ic i-shieldc" aria-hidden="true"></i></div>
+      <div class="col" style="gap:2px;flex:1">
+        <b style="font-size:14px">{{redacted}} of 5 will be masked</b>
+        <span class="cap">{{restoredNote}}</span>
+      </div>
+      <button class="btn sm" onClick="{{redactAll}}">Redact all</button>
+    </div>
+
+    <div class="seg" role="tablist" aria-label="View">
+      <button role="tab" class="{{tabF}}" onClick="{{showFindings}}">Findings 5</button>
+      <button role="tab" class="{{tabP}}" onClick="{{showPreview}}">Sanitized preview</button>
+    </div>
+
+    <sc-if value="{{isFindings}}" hint-placeholder-val="{{ true }}">
+    <div class="col" style="gap:10px;overflow:hidden;flex:1;min-height:0">
+      <div class="chips"><span class="chip on">All 5</span><span class="chip">Database URL 1</span><span class="chip">Token 1</span><span class="chip">Email 1</span></div>
+
+      <div class="ev">
+        <div class="evh"><span class="bd ac"><i class="ic s i-check" aria-hidden="true"></i>Redacted</span><b style="font-size:13px">Database URL</b><span class="sp"></span><span class="meta">line 6</span></div>
+        <div style="padding:0 12px 12px;display:flex;flex-direction:column;gap:8px">
+          <div class="mono" style="font-size:12px;background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:8px 10px;word-break:break-all">postgres://orders:<span class="rd">[DB_PASSWORD_1]</span>@10.4.2.17:5432/orders</div>
+          <div class="row"><button class="btn sm"><i class="ic s i-eye" aria-hidden="true"></i>Reveal</button><button class="btn sm"><i class="ic s i-edit" aria-hidden="true"></i>Placeholder</button><button class="btn sm ter">Restore</button><button class="btn sm ter">False +</button></div>
+        </div>
+      </div>
+
+      <div class="ev">
+        <div class="evh"><span class="bd ac"><i class="ic s i-check" aria-hidden="true"></i>Redacted</span><b style="font-size:13px">Bearer Token</b><span class="sp"></span><span class="meta">line 41</span></div>
+        <div style="padding:0 12px 12px"><div class="mono" style="font-size:12px;background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:8px 10px">Authorization: Bearer <span class="rd">[BEARER_TOKEN_1]</span></div></div>
+      </div>
+
+      <div class="ev" style="border-color:var(--wn)">
+        <div class="evh"><span class="bd wn"><i class="ic s i-warn" aria-hidden="true"></i>Restored locally</span><b style="font-size:13px">Email Address</b><span class="sp"></span><span class="meta">line 58</span></div>
+        <div style="padding:0 12px 12px;display:flex;flex-direction:column;gap:8px">
+          <div class="mono" style="font-size:12px;background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:8px 10px">user=<span class="rs">priya.nair@acme-corp.io</span></div>
+          <span class="cap">Visible to you only. Cloud analysis would still re-mask this value.</span>
+        </div>
+      </div>
+    </div>
+    </sc-if>
+
+    <sc-if value="{{isPreview}}" hint-placeholder-val="{{ false }}">
+    <div class="col" style="gap:8px;flex:1;min-height:0;overflow:hidden">
+      <div class="log" style="flex:1">
+        <div class="ll"><span class="n">4</span>db.host=10.4.2.17</div>
+        <div class="ll"><span class="n">5</span>db.pool.max=20</div>
+        <div class="ll"><span class="n">6</span>DATABASE_URL=postgres://orders:<span class="rd">[DB_PASSWORD_1]</span>@<span class="rd">[PRIVATE_IP_1]</span>:5432/orders</div>
+        <div class="ll"><span class="n">41</span>Authorization: Bearer <span class="rd">[BEARER_TOKEN_1]</span></div>
+        <div class="ll"><span class="n">42</span>WARN  db-pool acquire timeout 5000ms</div>
+        <div class="ll"><span class="n">58</span>user=<span class="rs">priya.nair@acme-corp.io</span></div>
+        <div class="ll"><span class="n">61</span>tenant=<span class="rd">[CUSTOM_1]</span></div>
+      </div>
+      <span class="cap"><span class="rd">Masked</span> = leaves this device as a placeholder. <span class="rs">Restored</span> = visible locally only.</span>
+    </div>
+    </sc-if>
+
+    <div class="fld">
+      <div class="inp"><input value="" placeholder="Mask exact text, e.g. a hostname or customer ID" aria-label="Manual redaction"><button class="btn sm">Mask text</button></div>
+    </div>
+  </div>
+  <div class="foot">
+    <a class="btn pri blk" href="Config.dc.html" style="min-height:52px">Continue to investigation</a>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  state = { tab: 'f', all: false };
+  renderVals() {
+    const f = this.state.tab === 'f';
+    return {
+      isFindings: f, isPreview: !f,
+      tabF: f ? 'on' : '', tabP: f ? '' : 'on',
+      showFindings: () => this.setState({ tab: 'f' }),
+      showPreview: () => this.setState({ tab: 'p' }),
+      redactAll: () => this.setState({ all: true }),
+      redacted: this.state.all ? 5 : 4,
+      restoredNote: this.state.all ? 'All masked · 0 restored locally' : '1 restored locally · 0 false positives'
+    };
+  }
+}
+</script>
+</body>
+</html>

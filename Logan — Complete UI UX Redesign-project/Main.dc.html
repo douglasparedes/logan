@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Home</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./logan.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="lg scr">
+  <div class="dots" style="position:absolute;left:0;right:0;top:0;height:300px"></div>
+  <div class="top" style="padding-top:34px">
+    <span class="mark" aria-hidden="true">&gt;_</span>
+    <span class="wm">logan</span>
+    <span class="sp"></span>
+    <span class="bd ok"><span class="dot ok"></span>local</span>
+  </div>
+  <div class="body" style="gap:18px">
+    <div class="col" style="gap:6px;padding-top:6px">
+      <h2 style="font-size:26px;font-weight:600;letter-spacing:-.035em;line-height:1.12">Debug smarter.<br><span class="acc">Leak less.</span></h2>
+      <p class="t2" style="font-size:13.5px;max-width:300px">Facts cite your log lines. AI causes stay labeled as hypotheses.</p>
+    </div>
+
+    <a class="btn pri blk" href="LogInput.dc.html" style="min-height:52px;font-size:15px"><i class="ic i-plus" aria-hidden="true"></i>New investigation</a>
+
+    <a class="card" href="Redaction.dc.html" style="display:flex;gap:12px;align-items:center;padding:12px 14px">
+      <span class="stepn run mono" style="width:26px;height:26px">3</span>
+      <div class="col" style="gap:1px;flex:1;min-width:0">
+        <span class="mono" style="font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">order-service-2026-11-27.log</span>
+        <span class="cap">In progress · reviewing 5 findings</span>
+      </div>
+      <span class="btn sm">Resume</span>
+    </a>
+
+    <div class="sec">
+      <div class="sech"><span class="h2">Runtime</span><a class="cap acc" href="AiSetup.dc.html">AI setup →</a></div>
+      <div class="term">
+        <div class="tr"><span class="dot ok"></span>engine<b>gemini-nano · aicore</b></div>
+        <div class="tr"><span class="dot ok"></span>state<b>ready · warmed</b></div>
+        <div class="tr"><span class="dot"></span>cloud<b>off · consent per run</b></div>
+        <div class="tr"><span class="dot ok"></span>storage<b>local · encrypted</b></div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sech"><span class="h2">Recent</span><a class="cap acc" href="History.dc.html">View all →</a></div>
+      <div class="list">
+        <a class="li" href="Report.dc.html"><span class="sev crit" style="width:84px;flex:none">Critical</span><div class="g"><div class="tt">Postgres connection pool exhausted</div><div class="ss mono">Database · 09:14 · on-device</div></div><i class="ic s i-cr tm" aria-hidden="true"></i></a>
+        <div class="li"><span class="sev med" style="width:84px;flex:none">Medium</span><div class="g"><div class="tt">Webhook retries returning HTTP 500</div><div class="ss mono">HTTP/API · yesterday · cloud</div></div><i class="ic s i-cr tm" aria-hidden="true"></i></div>
+      </div>
+      <span class="sample">sample data</span>
+    </div>
+  </div>
+  <nav class="nav" aria-label="Primary">
+    <div class="tabs">
+      <a class="tab on" href="Main.dc.html"><i class="ic i-home" aria-hidden="true"></i>Home</a>
+      <a class="tab" href="History.dc.html"><i class="ic i-clock" aria-hidden="true"></i>History</a>
+      <a class="tab" href="Settings.dc.html"><i class="ic i-sliders" aria-hidden="true"></i>Settings</a>
+    </div>
+    <a class="btn pri" href="LogInput.dc.html" style="min-height:44px"><i class="ic i-plus" aria-hidden="true"></i>New</a>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

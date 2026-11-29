@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Onboarding</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./logan.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="lg scr">
+  <div class="dots" style="position:absolute;left:0;right:0;top:0;height:320px"></div>
+  <div class="top" style="padding-top:44px">
+    <span class="mark" aria-hidden="true">&gt;_</span>
+    <span class="wm">logan</span>
+  </div>
+  <div class="body" style="gap:20px">
+    <div class="col" style="gap:8px">
+      <h1 style="font-size:28px;font-weight:600;letter-spacing:-.03em;line-height:1.15">Find why it failed.<br>Keep your logs yours.</h1>
+      <p class="t2" style="font-size:14.5px">Logan investigates logs on this device first. Nothing leaves it unless you choose cloud analysis, and then only sanitized evidence.</p>
+    </div>
+
+    <div class="list">
+      <div class="li" style="align-items:flex-start"><div class="ico ac"><i class="ic i-zap" aria-hidden="true"></i></div><div class="g"><div class="tt" style="white-space:normal">Local scan, no AI</div><div class="ss" style="white-space:normal">Parsing and secret detection run as deterministic code in a worker.</div></div></div>
+      <div class="li" style="align-items:flex-start"><div class="ico ac"><i class="ic i-shield" aria-hidden="true"></i></div><div class="g"><div class="tt" style="white-space:normal">Review every redaction</div><div class="ss" style="white-space:normal">Detection can miss things, so you decide what stays masked.</div></div></div>
+      <div class="li" style="align-items:flex-start"><div class="ico ac"><i class="ic i-check" aria-hidden="true"></i></div><div class="g"><div class="tt" style="white-space:normal">Facts ≠ hypotheses</div><div class="ss" style="white-space:normal">Observed facts cite log lines. Causes are labeled as hypotheses.</div></div></div>
+      <div class="li" style="align-items:flex-start"><div class="ico"><i class="ic i-cloud" aria-hidden="true"></i></div><div class="g"><div class="tt" style="white-space:normal">Cloud is optional</div><div class="ss" style="white-space:normal">Requires your explicit consent on every run, with a payload preview.</div></div></div>
+    </div>
+
+    <div class="sec">
+      <span class="h2">This device</span>
+      <div class="card" style="display:flex;flex-direction:column;gap:12px">
+        <div class="row"><div class="ico wn"><i class="ic i-phone" aria-hidden="true"></i></div><div class="col" style="gap:0;flex:1"><b style="font-size:14px">Gemini Nano model needs download</b><span class="cap">AICore reports DOWNLOADABLE · ~1.9 GB</span></div></div>
+        <div class="row"><button class="btn sm"><i class="ic s i-down" aria-hidden="true"></i>Download</button><button class="btn sm ter">Not now</button></div>
+        <span class="cap">If AICore is unsupported, Logan offers Gemma 3 1B, or deterministic triage. It never pretends Nano is present.</span>
+      </div>
+    </div>
+  </div>
+  <div class="foot">
+    <a class="btn pri blk" href="Main.dc.html" style="min-height:52px">Get started</a>
+    <span class="cap" style="text-align:center">Works offline · No account required</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
