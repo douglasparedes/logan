@@ -45,7 +45,12 @@ export function Button({
       className={`${base} ${variants[variant]} ${sizes[size]} ${fullWidth ? 'w-full' : ''} ${className}`}
       {...props}
     >
-      {loading && <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />}
+      {loading && (
+        <Loader2
+          className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0"
+          aria-hidden="true"
+        />
+      )}
       {children}
     </button>
   );

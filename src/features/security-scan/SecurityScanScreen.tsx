@@ -89,7 +89,7 @@ export function SecurityScanScreen({
                     className="w-[22px] h-[22px] rounded-full border-[1.5px] border-[var(--accent-primary)] text-[var(--accent-primary)] inline-flex items-center justify-center shrink-0"
                     aria-hidden="true"
                   >
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" />
                   </span>
                 ) : (
                   <span

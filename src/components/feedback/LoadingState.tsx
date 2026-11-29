@@ -14,7 +14,7 @@ export function LoadingState({ title, subtitle }: LoadingStateProps) {
     >
       <div className="w-10 h-10 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center">
         <Loader2
-          className="w-5 h-5 text-[var(--accent-primary)] animate-spin"
+          className="w-5 h-5 text-[var(--accent-primary)] animate-spin motion-reduce:animate-none"
           aria-hidden="true"
         />
       </div>

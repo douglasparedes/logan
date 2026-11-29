@@ -142,7 +142,7 @@ export function StatusIndicator({ status }: { status: RuntimeStatus | null }) {
         className={`w-9 h-9 rounded-[9px] border flex items-center justify-center shrink-0 mt-0.5 ${tileClass}`}
       >
         <Icon
-          className={`w-[18px] h-[18px] ${isSpinning ? 'animate-spin' : ''}`}
+          className={`w-[18px] h-[18px] ${isSpinning ? 'animate-spin motion-reduce:animate-none' : ''}`}
           aria-hidden="true"
         />
       </div>

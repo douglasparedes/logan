@@ -1007,7 +1007,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleStartNewAnalysis}
-                className="text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:underline cursor-pointer"
+                className="text-xs font-medium text-[var(--accent-primary)] hover:underline logan-focus-ring rounded cursor-pointer"
               >
                 Start a new analysis
               </button>
@@ -1047,7 +1047,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleStartNewAnalysis}
-                className="text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:underline cursor-pointer"
+                className="text-xs font-medium text-[var(--accent-primary)] hover:underline logan-focus-ring rounded cursor-pointer"
               >
                 Start a new analysis
               </button>
@@ -1104,7 +1104,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleStartNewAnalysis}
-                className="text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:underline cursor-pointer"
+                className="text-xs font-medium text-[var(--accent-primary)] hover:underline logan-focus-ring rounded cursor-pointer"
               >
                 Start a new analysis
               </button>
