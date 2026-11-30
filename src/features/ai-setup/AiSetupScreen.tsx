@@ -34,6 +34,8 @@ interface AiSetupScreenProps {
     appCheckSiteKey: string;
     appCheckDebugToken: string;
   }) => Promise<void>;
+  onSignInEmailPassword?: (email: string, password: string) => Promise<void>;
+  onSignOutFirebase?: () => Promise<void>;
   onDownloadModel: () => Promise<void> | void;
   onDownloadLocalModel: (hfToken?: string) => Promise<void> | void;
   onImportLocalModel: () => Promise<void> | void;
@@ -54,6 +56,8 @@ export function AiSetupScreen({
   localModelProgress,
   onRefreshRuntime,
   onConnectFirebaseWeb,
+  onSignInEmailPassword,
+  onSignOutFirebase,
   onDownloadModel,
   onDownloadLocalModel,
   onImportLocalModel,
@@ -365,6 +369,8 @@ export function AiSetupScreen({
             onChangeSiteKey={setSiteKeyInput}
             onChangeDebugToken={setDebugTokenInput}
             onSaveFirebaseWeb={handleSaveFirebaseWeb}
+            onSignInEmailPassword={onSignInEmailPassword}
+            onSignOutFirebase={onSignOutFirebase}
           />
         </div>
 

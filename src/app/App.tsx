@@ -50,7 +50,6 @@ import {
   pullSanitizedAnalysesFromFirestore,
   setExternalRemoteAiConfig,
   setNativeFirebaseOptionsFallback,
-  signInAnonymouslyToFirebase,
   signInWithEmailPasswordToFirebase,
   signInWithGoogleToFirebase,
   signOutFromFirebase,
@@ -350,7 +349,10 @@ export default function App() {
         const initialFbStatus = getFirebaseEcosystemStatus();
         if (judgeGateRequired) {
           if (initialFbStatus.authUser && !isAuthorizedJudgeSession(initialFbStatus.authUser)) {
-            await signOutFromFirebase().catch(() => undefined);
+            await Promise.all([
+              signOutFromFirebase().catch(() => undefined),
+              loganAI.signOutNativeAuth(),
+            ]);
           } else if (isAuthorizedJudgeSession(initialFbStatus.authUser)) {
             const resolvedModel =
               !loadedSettings.geminiApiKey?.trim() &&
@@ -369,8 +371,11 @@ export default function App() {
               await repo.saveSettings(loadedSettings);
             }
           }
-        } else if (loadedSettings.cloudSyncEnabled) {
-          void signInAnonymouslyToFirebase().catch(() => undefined);
+        } else if (initialFbStatus.authUser?.isAnonymous) {
+          await Promise.all([
+            signOutFromFirebase().catch(() => undefined),
+            loganAI.signOutNativeAuth(),
+          ]);
         }
       }
 
@@ -495,9 +500,6 @@ export default function App() {
     }
 
     const remoteCfg = await loganAI.refreshRemoteConfig();
-    if (!judgeGateRequired) {
-      await signInAnonymouslyToFirebase().catch(() => undefined);
-    }
 
     const updatedStatus = await loganAI.getRuntimeStatus();
     setRuntimeStatus(updatedStatus);
@@ -531,16 +533,6 @@ export default function App() {
     showToast('success', `Remote Config synced (${remoteCfg.cloudModelName}).`);
   };
 
-  const handleSignInAnonymous = async () => {
-    try {
-      await signInAnonymouslyToFirebase();
-      setFirebaseStatus(getFirebaseEcosystemStatus());
-      showToast('success', 'Signed in anonymously with Firebase Auth.');
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Anonymous sign-in failed.');
-    }
-  };
-
   const handleSignInGoogle = async () => {
     try {
       const user = await signInWithGoogleToFirebase();
@@ -553,6 +545,7 @@ export default function App() {
 
   const handleJudgeSignIn = async (email: string, password: string) => {
     const user = await signInWithEmailPasswordToFirebase(email, password);
+    await loganAI.signInNativeAuth(email, password).catch(() => null);
     const [remoteCfg, updatedRuntime] = await Promise.all([
       loganAI.refreshRemoteConfig().catch(() => getFirebaseEcosystemStatus().remoteConfig),
       loganAI.getRuntimeStatus().catch(() => runtimeStatus),
@@ -584,7 +577,7 @@ export default function App() {
 
   const handleSignOutFirebase = async () => {
     try {
-      await signOutFromFirebase();
+      await Promise.all([signOutFromFirebase(), loganAI.signOutNativeAuth()]);
       setFirebaseStatus(getFirebaseEcosystemStatus());
       showToast('info', 'Signed out of Firebase Auth.');
     } catch (err) {
@@ -1260,6 +1253,8 @@ export default function App() {
               localModelProgress={localModelProgress}
               onRefreshRuntime={refreshRuntime}
               onConnectFirebaseWeb={handleConnectFirebaseWeb}
+              onSignInEmailPassword={handleJudgeSignIn}
+              onSignOutFirebase={handleSignOutFirebase}
               onDownloadModel={handleDownloadModel}
               onDownloadLocalModel={handleDownloadLocalModel}
               onImportLocalModel={handleImportLocalModel}
@@ -1332,6 +1327,9 @@ export default function App() {
               explicitCloudConsent={explicitCloudConsent}
               cloudFallbackPermitted={settings.cloudFallbackPermitted}
               hasGeminiApiKey={Boolean(settings.geminiApiKey?.trim())}
+              isFirebaseAuthenticated={Boolean(
+                firebaseStatus.authUser && !firebaseStatus.authUser.isAnonymous
+              )}
               preferredCloudModel={selectedCloudModel}
               runtimeStatus={runtimeStatus}
               cloudSafeLog={activeCloudSafeLog}
@@ -1444,7 +1442,7 @@ export default function App() {
               onUpdateSettings={handleUpdateSettings}
               onRefreshRuntime={refreshRuntime}
               onRefreshRemoteConfig={handleRefreshRemoteConfig}
-              onSignInAnonymous={handleSignInAnonymous}
+              onSignInEmailPassword={handleJudgeSignIn}
               onSignInGoogle={handleSignInGoogle}
               onSignOutFirebase={handleSignOutFirebase}
               onPullCloudHistory={handlePullCloudHistory}

@@ -82,6 +82,36 @@ class LoganAiPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun authGetCurrentUser(call: PluginCall) {
+        val user = aiEngine.getNativeAuthUser()
+        call.resolve(JSObject().apply {
+            put("user", user ?: JSONObject.NULL)
+        })
+    }
+
+    @PluginMethod
+    fun authSignInEmailPassword(call: PluginCall) {
+        val email = call.getString("email").orEmpty()
+        val password = call.getString("password").orEmpty()
+        pluginScope.launch {
+            try {
+                val user = aiEngine.signInEmailPassword(email, password)
+                call.resolve(JSObject().apply {
+                    put("user", user)
+                })
+            } catch (t: Throwable) {
+                rejectFromThrowable(call, t)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun authSignOut(call: PluginCall) {
+        aiEngine.signOutAuth()
+        call.resolve()
+    }
+
+    @PluginMethod
     fun consumeSharedIntent(call: PluginCall) {
         val pending = MainActivity.consumePendingSharedLog()
         if (pending == null) {
