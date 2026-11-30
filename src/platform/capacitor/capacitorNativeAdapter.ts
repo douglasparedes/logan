@@ -194,6 +194,62 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     }
   }
 
+  async getNativeAuthUser(): Promise<{
+    uid: string;
+    isAnonymous: boolean;
+    email: string | null;
+    displayName: string | null;
+  } | null> {
+    const plugin = this.getNativePlugin();
+    if (!plugin?.authGetCurrentUser) {
+      return null;
+    }
+    try {
+      const res = await plugin.authGetCurrentUser();
+      if (!res.user) return null;
+      return {
+        uid: res.user.uid,
+        isAnonymous: Boolean(res.user.isAnonymous),
+        email: res.user.email ?? null,
+        displayName: res.user.displayName ?? null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async signInNativeAuth(
+    email: string,
+    password: string
+  ): Promise<{
+    uid: string;
+    isAnonymous: boolean;
+    email: string | null;
+    displayName: string | null;
+  } | null> {
+    const plugin = this.getNativePlugin();
+    if (!plugin?.authSignInEmailPassword) {
+      return null;
+    }
+    const res = await plugin.authSignInEmailPassword({ email, password });
+    return {
+      uid: res.user.uid,
+      isAnonymous: Boolean(res.user.isAnonymous),
+      email: res.user.email ?? null,
+      displayName: res.user.displayName ?? null,
+    };
+  }
+
+  async signOutNativeAuth(): Promise<void> {
+    const plugin = this.getNativePlugin();
+    if (!plugin?.authSignOut) return;
+    try {
+      await plugin.authSignOut();
+    } catch {
+      // Ignore native sign-out cleanup errors
+    }
+  }
+
   async consumeSharedLogIntent(): Promise<{ content: string; sourceName: string } | null> {
     const plugin = this.getNativePlugin();
     if (!plugin?.consumeSharedIntent) {

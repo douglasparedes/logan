@@ -109,15 +109,30 @@ function readEnv(key: PublicFirebaseEnvKey): string {
   return '';
 }
 
-function isDevEnvironment(): boolean {
-  if (import.meta.env?.DEV === true || import.meta.env?.MODE === 'development') {
+export function isDevRuntimeEnvironment(options?: {
+  isViteDev?: boolean;
+  isNativePlatform?: boolean;
+  hostname?: string;
+}): boolean {
+  const viteDev =
+    options?.isViteDev ??
+    (import.meta.env?.DEV === true || import.meta.env?.MODE === 'development');
+  if (viteDev) {
     return true;
   }
-  if (typeof window !== 'undefined') {
-    const host = window.location?.hostname || '';
-    if (host === 'localhost' || host === '127.0.0.1') return true;
+
+  const isNative = options?.isNativePlatform ?? Capacitor.isNativePlatform();
+  if (isNative) {
+    return false;
   }
-  return false;
+
+  const host =
+    options?.hostname ?? (typeof window !== 'undefined' ? window.location?.hostname || '' : '');
+  return host === 'localhost' || host === '127.0.0.1';
+}
+
+function isDevEnvironment(): boolean {
+  return isDevRuntimeEnvironment();
 }
 
 function readDevDebugToken(overrides?: FirebaseRuntimeOverrides): string {
@@ -330,6 +345,14 @@ export function mapFirebaseAuthErrorMessage(err: unknown): string {
 
 function setupAppCheck(app: FirebaseApp, overrides?: FirebaseRuntimeOverrides): void {
   if (typeof window === 'undefined' && typeof self === 'undefined') return;
+
+  // Native Android uses Play Integrity / Debug AppCheckProviderFactory in Kotlin;
+  // skip Web reCAPTCHA Enterprise inside Capacitor WebView unless explicitly overridden.
+  if (Capacitor.isNativePlatform() && !overrides?.appCheckSiteKey?.trim()) {
+    cachedAppCheck = null;
+    appCheckDebugActive = false;
+    return;
+  }
 
   const siteKey =
     overrides?.appCheckSiteKey?.trim() || readEnv('VITE_RECAPTCHA_ENTERPRISE_SITE_KEY');
@@ -664,15 +687,14 @@ export async function syncSanitizedAnalysisToFirestore(analysis: SavedAnalysis):
   }
   if (!cachedFirestore || !cachedAuth) return false;
 
-  // Ensure user has an authenticated session (Anonymous Auth only when judge gate is not active)
-  let uid = cachedAuth.currentUser?.uid;
-  if (!uid) {
-    if (isJudgeGateRequiredOnWeb()) {
-      throw new Error('Judge authentication is required before syncing to Cloud Firestore.');
-    }
-    const anon = await signInAnonymouslyToFirebase();
-    uid = anon.uid;
+  // Require a non-anonymous authenticated session on logan-423da (Anonymous Auth is disabled)
+  const currentUser = cachedAuth.currentUser;
+  if (!currentUser?.uid || currentUser.isAnonymous) {
+    throw new Error(
+      'Sign in with your evaluator email and password in AI Setup or Settings before syncing to Cloud Firestore.'
+    );
   }
+  const uid = currentUser.uid;
 
   const scrubbedDiag = sanitizeStructuredDiagnosis(analysis.diagnosis);
   const scrubbedLog = sanitizeGeneratedText(analysis.sanitizedLog).sanitizedText;

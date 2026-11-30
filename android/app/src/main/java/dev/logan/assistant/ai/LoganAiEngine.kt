@@ -31,6 +31,7 @@ import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.remoteConfig
 import com.google.mlkit.genai.common.DownloadStatus as MlKitDownloadStatus
@@ -230,6 +231,74 @@ internal class LoganAiEngine(private val context: Context) {
             }
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    fun getNativeAuthUser(): JSObject? {
+        if (!isFirebaseConfigured()) return null
+        return try {
+            val user = FirebaseAuth.getInstance().currentUser ?: return null
+            JSObject().apply {
+                put("uid", user.uid)
+                put("isAnonymous", user.isAnonymous)
+                put("email", user.email ?: org.json.JSONObject.NULL)
+                put("displayName", user.displayName ?: org.json.JSONObject.NULL)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun signInEmailPassword(email: String, password: String): JSObject =
+        withContext(Dispatchers.IO) {
+            if (!isFirebaseConfigured()) {
+                throw NativeAiException(
+                    "MODEL_UNAVAILABLE",
+                    "Firebase project configuration (google-services.json) is missing on Android."
+                )
+            }
+            val cleanEmail = email.trim()
+            if (cleanEmail.isEmpty() || password.isEmpty()) {
+                throw NativeAiException(
+                    "INVALID_RESPONSE",
+                    "Enter both email and password to sign in."
+                )
+            }
+            try {
+                val result = Tasks.await(
+                    FirebaseAuth.getInstance().signInWithEmailAndPassword(cleanEmail, password),
+                    15,
+                    TimeUnit.SECONDS
+                )
+                val user = result.user ?: throw NativeAiException(
+                    "INVALID_RESPONSE",
+                    "Firebase Auth returned no user session."
+                )
+                JSObject().apply {
+                    put("uid", user.uid)
+                    put("isAnonymous", user.isAnonymous)
+                    put("email", user.email ?: org.json.JSONObject.NULL)
+                    put("displayName", user.displayName ?: org.json.JSONObject.NULL)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (ne: NativeAiException) {
+                throw ne
+            } catch (t: Throwable) {
+                val cause = t.cause ?: t
+                throw NativeAiException(
+                    "INVALID_RESPONSE",
+                    cause.localizedMessage ?: "Firebase Email/Password sign-in failed.",
+                    cause
+                )
+            }
+        }
+
+    fun signOutAuth() {
+        if (!isFirebaseConfigured()) return
+        try {
+            FirebaseAuth.getInstance().signOut()
+        } catch (_: Throwable) {
         }
     }
 
@@ -1289,8 +1358,15 @@ internal class LoganAiEngine(private val context: Context) {
     }
 
     private fun mapSdkException(t: Throwable, mode: String): NativeAiException {
-        val msg = t.localizedMessage ?: "Inference error (${t.javaClass.simpleName})."
-        val lower = msg.lowercase()
+        val rawMsg = t.localizedMessage ?: "Inference error (${t.javaClass.simpleName})."
+        val lower = rawMsg.lowercase()
+        if (mode != "LOCAL_ONLY" && ("unauthenticated" in lower || "401" in lower || "authentication" in lower)) {
+            return NativeAiException(
+                "MODEL_UNAVAILABLE",
+                "Firebase Authentication is required for cloud inference on logan-423da. Sign in with your evaluator email and password in AI Setup or Settings, or add a personal Gemini API key.",
+                t
+            )
+        }
         val code = when {
             "app check" in lower || "appcheck" in lower || "attestation" in lower -> "APP_CHECK_REJECTED"
             "quota" in lower || "429" in lower || "rate limit" in lower -> "QUOTA_EXCEEDED"
@@ -1301,7 +1377,7 @@ internal class LoganAiEngine(private val context: Context) {
             mode == "LOCAL_ONLY" -> "MODEL_UNAVAILABLE"
             else -> "MODEL_UNAVAILABLE"
         }
-        return NativeAiException(code, msg, t)
+        return NativeAiException(code, rawMsg, t)
     }
 
     companion object {

@@ -6,7 +6,6 @@ import {
   LogIn,
   LogOut,
   RefreshCw,
-  ShieldCheck,
   UserCheck,
 } from 'lucide-react';
 import {
@@ -18,6 +17,7 @@ import {
   type FirebaseEcosystemStatus,
   type RuntimeStatus,
 } from '../../core/domain/types';
+import { getAllowedJudgeEmail } from '../../firebase/firebaseClient';
 import { Alert } from '../../components/feedback/Alert';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -44,7 +44,7 @@ interface AiModelSectionProps {
   onDownloadModel: () => void;
   onWarmUpModel: () => void;
   onRefreshRemoteConfig: () => void;
-  onSignInAnonymous: () => void;
+  onSignInEmailPassword?: (email: string, password: string) => Promise<void>;
   onSignInGoogle: () => void;
   onSignOutFirebase: () => void;
 }
@@ -89,12 +89,27 @@ export function AiModelSection({
   onDownloadModel,
   onWarmUpModel,
   onRefreshRemoteConfig,
-  onSignInAnonymous,
+  onSignInEmailPassword,
   onSignInGoogle,
   onSignOutFirebase,
 }: AiModelSectionProps) {
   const isNanoReady = runtimeStatus?.availability === RuntimeAvailabilityStatus.AVAILABLE;
   const [draftCloudModel, setDraftCloudModel] = useState(settings.preferredCloudModel ?? '');
+  const defaultJudgeEmail = getAllowedJudgeEmail();
+  const [authEmail, setAuthEmail] = useState(defaultJudgeEmail);
+  const [authPassword, setAuthPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const handleEmailSignIn = async () => {
+    if (!onSignInEmailPassword) return;
+    setAuthError(null);
+    try {
+      await onSignInEmailPassword(authEmail.trim(), authPassword);
+      setAuthPassword('');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Sign-in failed.');
+    }
+  };
 
   useEffect(() => {
     setDraftCloudModel(settings.preferredCloudModel ?? '');
@@ -278,8 +293,7 @@ export function AiModelSection({
             })}
           </div>
 
-          {runtimeStatus?.platform !== 'android-capacitor' &&
-            isCarbonDeepModel(settings.preferredCloudModel?.trim() || CLOUD_MODEL_HYDROGEN) &&
+          {isCarbonDeepModel(settings.preferredCloudModel?.trim() || CLOUD_MODEL_HYDROGEN) &&
             !settings.geminiApiKey?.trim() && (
               <Alert tone="warning" title="Own/paid Gemini API key required for Carbon">
                 <div className="space-y-2">
@@ -373,18 +387,54 @@ export function AiModelSection({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {!judgeAuthRequired && !firebaseStatus.authUser && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={isAuthBusy}
-                  onClick={onSignInAnonymous}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Anonymous Auth</span>
-                </Button>
+            {!judgeAuthRequired &&
+              (!firebaseStatus.authUser || firebaseStatus.authUser.isAnonymous) &&
+              onSignInEmailPassword && (
+                <div className="space-y-2 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <Input
+                      type="email"
+                      aria-label="Evaluator email"
+                      value={authEmail}
+                      onChange={(e) => setAuthEmail(e.target.value)}
+                      placeholder={defaultJudgeEmail || 'judges@logan-eval.app'}
+                      autoComplete="username"
+                      spellCheck={false}
+                    />
+                    <Input
+                      type="password"
+                      aria-label="Evaluator password"
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleEmailSignIn();
+                      }}
+                      placeholder="Temporary password"
+                      autoComplete="current-password"
+                    />
+                  </div>
+                  {authError && (
+                    <p role="alert" className="text-xs text-[var(--status-error)]">
+                      {authError}
+                    </p>
+                  )}
+                </div>
               )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!judgeAuthRequired &&
+                (!firebaseStatus.authUser || firebaseStatus.authUser.isAnonymous) &&
+                onSignInEmailPassword && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={isAuthBusy || !authEmail.trim() || !authPassword}
+                    onClick={() => void handleEmailSignIn()}
+                  >
+                    <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{isAuthBusy ? 'Signing in...' : 'Sign in'}</span>
+                  </Button>
+                )}
               {!judgeAuthRequired &&
                 runtimeStatus?.platform !== 'android-capacitor' &&
                 (!firebaseStatus.authUser || firebaseStatus.authUser.isAnonymous) && (

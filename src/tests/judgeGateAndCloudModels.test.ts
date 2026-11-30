@@ -15,10 +15,13 @@ import { LoganAIService } from '../ai/orchestration/loganAIService';
 import {
   getAllowedJudgeEmail,
   isAuthorizedJudgeSession,
+  isDevRuntimeEnvironment,
   isJudgeGateRequiredOnWeb,
   mapFirebaseAuthErrorMessage,
   resolveAppCheckMode,
 } from '../firebase/firebaseClient';
+import { CapacitorNativeAdapter } from '../platform/capacitor/capacitorNativeAdapter';
+import type { LoganAiNativePlugin } from '../platform/native-ai/nativeContract';
 import { parseLogContent } from '../processing';
 
 test('resolveAppCheckMode disables debug tokens completely in production and requires siteKey', () => {
@@ -53,6 +56,24 @@ test('resolveAppCheckMode disables debug tokens completely in production and req
   assert.equal(localDev.enabled, true);
   assert.equal(localDev.debugMode, true);
   assert.equal(localDev.debugTokenValue, 'local-dev-uuid-5678');
+
+  // Capacitor Android WebView serves from https://localhost in production, so it must NOT trigger dev mode
+  assert.equal(
+    isDevRuntimeEnvironment({
+      isViteDev: false,
+      isNativePlatform: true,
+      hostname: 'localhost',
+    }),
+    false
+  );
+  assert.equal(
+    isDevRuntimeEnvironment({
+      isViteDev: false,
+      isNativePlatform: false,
+      hostname: 'localhost',
+    }),
+    true
+  );
 });
 
 test('Judge login gate enforces Web-only activation, rejects anonymous users, and validates allowedJudgeEmail', () => {
@@ -149,6 +170,83 @@ test('Hydrogen is default cloud route and Carbon requires an own/paid Gemini API
         sanitizedLog: sample,
         cloudSafeLog: sample,
         mode: InferenceMode.HYBRID_ALLOWED,
+        preferredModelId: CLOUD_MODEL_CARBON,
+        geminiApiKey: '',
+        preprocessing: parsed.metadata,
+        securitySummary: [],
+        explicitCloudConsent: true,
+      }),
+    (err: unknown) =>
+      err instanceof LoganAIError &&
+      err.code === 'MODEL_UNAVAILABLE' &&
+      err.message.includes('own paid Gemini API key')
+  );
+
+  // Android native Auth bridge + Carbon guard without own API key
+  let signedInEmail: string | null = null;
+  const mockPlugin: LoganAiNativePlugin = {
+    getRuntimeStatus: async () => ({
+      availability: 'UNSUPPORTED_DEVICE' as never,
+      platform: 'android-capacitor',
+      provider: 'firebase-ai-logic',
+      geminiNanoSupported: false,
+      modelReady: false,
+      warmedUp: false,
+      inferenceAvailable: true,
+      hybridAvailable: true,
+      appCheckConfigured: true,
+      modelName: null,
+      modelVersion: null,
+      downloadProgressPercent: null,
+      statusMessage: 'Cloud ready',
+      lastCheckedAt: new Date().toISOString(),
+    }),
+    downloadModel: async () => {
+      throw new Error('unused');
+    },
+    warmUp: async () => ({ warmedUp: false, latencyMs: 1, message: 'unused' }),
+    analyze: async () => {
+      throw new Error('unused');
+    },
+    authSignInEmailPassword: async ({ email }) => {
+      signedInEmail = email;
+      return {
+        user: {
+          uid: 'u_android_judge',
+          isAnonymous: false,
+          email,
+          displayName: 'Judge',
+        },
+      };
+    },
+    authGetCurrentUser: async () => ({
+      user: signedInEmail
+        ? { uid: 'u_android_judge', isAnonymous: false, email: signedInEmail, displayName: 'Judge' }
+        : null,
+    }),
+    authSignOut: async () => {
+      signedInEmail = null;
+    },
+  };
+
+  const androidAdapter = new CapacitorNativeAdapter({
+    isNativeAndroid: true,
+    plugin: mockPlugin,
+  });
+  const androidService = new LoganAIService(androidAdapter);
+
+  const authUser = await androidService.signInNativeAuth('judges@logan-eval.app', 'secret123');
+  assert.equal(authUser?.email, 'judges@logan-eval.app');
+  assert.equal((await androidService.getNativeAuthUser())?.uid, 'u_android_judge');
+  await androidService.signOutNativeAuth();
+  assert.equal(await androidService.getNativeAuthUser(), null);
+
+  await assert.rejects(
+    () =>
+      androidService.analyze({
+        sanitizedLog: sample,
+        cloudSafeLog: sample,
+        mode: InferenceMode.CLOUD_ONLY,
         preferredModelId: CLOUD_MODEL_CARBON,
         geminiApiKey: '',
         preprocessing: parsed.metadata,

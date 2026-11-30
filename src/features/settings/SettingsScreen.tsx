@@ -24,7 +24,7 @@ interface SettingsScreenProps {
   onUpdateSettings: (next: AppSettings) => void;
   onRefreshRuntime: () => Promise<void> | void;
   onRefreshRemoteConfig: () => Promise<void> | void;
-  onSignInAnonymous: () => Promise<void> | void;
+  onSignInEmailPassword?: (email: string, password: string) => Promise<void>;
   onSignInGoogle: () => Promise<void> | void;
   onSignOutFirebase: () => Promise<void> | void;
   onPullCloudHistory: () => Promise<void> | void;
@@ -46,7 +46,7 @@ export function SettingsScreen({
   onUpdateSettings,
   onRefreshRuntime,
   onRefreshRemoteConfig,
-  onSignInAnonymous,
+  onSignInEmailPassword,
   onSignInGoogle,
   onSignOutFirebase,
   onPullCloudHistory,
@@ -211,7 +211,18 @@ export function SettingsScreen({
             onDownloadModel={handleDownloadClick}
             onWarmUpModel={handleWarmUpClick}
             onRefreshRemoteConfig={handleRefreshRemoteClick}
-            onSignInAnonymous={() => handleAuthAction(onSignInAnonymous)}
+            onSignInEmailPassword={
+              onSignInEmailPassword
+                ? async (email, password) => {
+                    setIsAuthBusy(true);
+                    try {
+                      await onSignInEmailPassword(email, password);
+                    } finally {
+                      setIsAuthBusy(false);
+                    }
+                  }
+                : undefined
+            }
             onSignInGoogle={() => handleAuthAction(onSignInGoogle)}
             onSignOutFirebase={() => handleAuthAction(onSignOutFirebase)}
           />

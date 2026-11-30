@@ -36,6 +36,7 @@ interface DiagnosisConfigScreenProps {
   explicitCloudConsent: boolean;
   cloudFallbackPermitted: boolean;
   hasGeminiApiKey: boolean;
+  isFirebaseAuthenticated?: boolean;
   preferredCloudModel?: string;
   runtimeStatus: RuntimeStatus | null;
   cloudSafeLog: string;
@@ -59,6 +60,7 @@ export function DiagnosisConfigScreen({
   explicitCloudConsent,
   cloudFallbackPermitted,
   hasGeminiApiKey,
+  isFirebaseAuthenticated = true,
   preferredCloudModel,
   runtimeStatus,
   cloudSafeLog,
@@ -102,14 +104,16 @@ export function DiagnosisConfigScreen({
 
   const firebaseHybridConfigured = Boolean(runtimeStatus?.hybridAvailable);
   const cloudBackendReady = Boolean(firebaseHybridConfigured || hasGeminiApiKey);
-  const carbonRequiresPaidApiKey =
-    !isAndroid && isCarbonDeepModel(activeCloudModel) && !hasGeminiApiKey;
+  const carbonRequiresPaidApiKey = isCarbonDeepModel(activeCloudModel) && !hasGeminiApiKey;
+  const androidCloudAuthMissing =
+    isAndroid && firebaseHybridConfigured && !hasGeminiApiKey && !isFirebaseAuthenticated;
   const primaryDisabled =
     isCloudMode &&
     (!cloudFallbackPermitted ||
       !explicitCloudConsent ||
       !cloudBackendReady ||
-      carbonRequiresPaidApiKey);
+      carbonRequiresPaidApiKey ||
+      androidCloudAuthMissing);
 
   const outboundPreviewText = useMemo(() => {
     if (!isCloudMode) return '';
@@ -500,6 +504,30 @@ export function DiagnosisConfigScreen({
                     <Button size="sm" variant="secondary" onClick={onOpenAiSetup}>
                       Open AI Setup
                     </Button>
+                  </div>
+                </Alert>
+              )}
+
+              {androidCloudAuthMissing && (
+                <Alert tone="warning" title="Evaluator sign-in required for cloud Gemini">
+                  <div className="space-y-2.5">
+                    <p>
+                      Cloud inference on <span className="font-mono">logan-423da</span> requires
+                      signing in with your evaluator email and password (or adding your own Gemini
+                      API key). Local on-device diagnosis works offline without signing in.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="secondary" onClick={onOpenAiSetup}>
+                        Sign in in AI Setup
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onSelectMode(InferenceMode.LOCAL_ONLY)}
+                      >
+                        Run local diagnosis instead
+                      </Button>
+                    </div>
                   </div>
                 </Alert>
               )}

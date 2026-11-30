@@ -56,6 +56,26 @@ export interface LoganAiNativePlugin {
       messagingSenderId?: string;
     } | null;
   }>;
+  authGetCurrentUser?(): Promise<{
+    user: {
+      uid: string;
+      isAnonymous: boolean;
+      email?: string | null;
+      displayName?: string | null;
+    } | null;
+  }>;
+  authSignInEmailPassword?(payload: {
+    email: string;
+    password: string;
+  }): Promise<{
+    user: {
+      uid: string;
+      isAnonymous: boolean;
+      email?: string | null;
+      displayName?: string | null;
+    };
+  }>;
+  authSignOut?(): Promise<void>;
   consumeSharedIntent?(): Promise<{
     shared: { content: string; sourceName: string } | null;
   }>;
