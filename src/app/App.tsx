@@ -4,10 +4,12 @@ import type {
   InvestigationTraceStep,
 } from '../core/domain/investigationTypes';
 import {
+  CLOUD_MODEL_HYDROGEN,
   DEFAULT_APP_SETTINGS,
   DEFAULT_REMOTE_AI_CONFIG,
   InferenceMode,
   isAiConfigured,
+  isCarbonDeepModel,
   type AnalysisResult,
   type AppSettings,
   type FirebaseEcosystemStatus,
@@ -39,12 +41,17 @@ import { loganAI } from '../ai/orchestration/loganAIService';
 import {
   configureFirebaseRuntime,
   deleteSanitizedAnalysisFromFirestore,
+  getAllowedJudgeEmail,
   getFirebaseEcosystemStatus,
+  isAuthorizedJudgeSession,
+  isFirebaseWebConfigured,
+  isJudgeGateRequiredOnWeb,
   pullSafePreferencesFromFirestore,
   pullSanitizedAnalysesFromFirestore,
   setExternalRemoteAiConfig,
   setNativeFirebaseOptionsFallback,
   signInAnonymouslyToFirebase,
+  signInWithEmailPasswordToFirebase,
   signInWithGoogleToFirebase,
   signOutFromFirebase,
   subscribeToFirebaseAuth,
@@ -77,6 +84,7 @@ import {
 import { DiagnosisConfigScreen } from '../features/diagnosis/DiagnosisConfigScreen';
 import { AnalysisProgressScreen } from '../features/diagnosis/AnalysisProgressScreen';
 import { AiSetupScreen } from '../features/ai-setup/AiSetupScreen';
+import { JudgeLoginScreen } from '../features/auth/JudgeLoginScreen';
 
 // Lazy-loaded heavy routes for fast initial load
 const RedactionReviewScreen = lazy(() =>
@@ -182,14 +190,19 @@ export default function App() {
   );
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  const judgeGateRequired = isJudgeGateRequiredOnWeb();
+  const judgeAuthorized =
+    !judgeGateRequired || isAuthorizedJudgeSession(firebaseStatus.authUser);
+
   useEffect(() => {
     window.scrollTo(0, 0);
     if (!isReady) return;
+    if (judgeGateRequired && !judgeAuthorized) return;
     const desiredHash = `#${route}`;
     if (window.location.hash !== desiredHash) {
       window.history.pushState(null, '', desiredHash);
     }
-  }, [route, isReady]);
+  }, [route, isReady, judgeGateRequired, judgeAuthorized]);
 
   useEffect(() => {
     if (!isReady) return;
@@ -303,14 +316,9 @@ export default function App() {
     let mounted = true;
     (async () => {
       let loadedSettings = await repo.getSettings();
+      const rawEnvGeminiKey = import.meta.env?.VITE_GEMINI_API_KEY;
       const envGeminiKey =
-        typeof import.meta !== 'undefined' &&
-        typeof (import.meta as unknown as { env?: Record<string, unknown> }).env
-          ?.VITE_GEMINI_API_KEY === 'string'
-          ? String(
-              (import.meta as unknown as { env: Record<string, unknown> }).env.VITE_GEMINI_API_KEY
-            ).trim()
-          : '';
+        typeof rawEnvGeminiKey === 'string' ? rawEnvGeminiKey.trim() : '';
       if (envGeminiKey && !loadedSettings.geminiApiKey?.trim()) {
         loadedSettings = {
           ...loadedSettings,
@@ -339,7 +347,29 @@ export default function App() {
       }
 
       if (fbApp) {
-        if (loadedSettings.cloudSyncEnabled) {
+        const initialFbStatus = getFirebaseEcosystemStatus();
+        if (judgeGateRequired) {
+          if (initialFbStatus.authUser && !isAuthorizedJudgeSession(initialFbStatus.authUser)) {
+            await signOutFromFirebase().catch(() => undefined);
+          } else if (isAuthorizedJudgeSession(initialFbStatus.authUser)) {
+            const resolvedModel =
+              !loadedSettings.geminiApiKey?.trim() &&
+              isCarbonDeepModel(loadedSettings.preferredCloudModel)
+                ? CLOUD_MODEL_HYDROGEN
+                : loadedSettings.preferredCloudModel?.trim() || CLOUD_MODEL_HYDROGEN;
+            if (
+              !loadedSettings.cloudFallbackPermitted ||
+              loadedSettings.preferredCloudModel !== resolvedModel
+            ) {
+              loadedSettings = {
+                ...loadedSettings,
+                cloudFallbackPermitted: true,
+                preferredCloudModel: resolvedModel,
+              };
+              await repo.saveSettings(loadedSettings);
+            }
+          }
+        } else if (loadedSettings.cloudSyncEnabled) {
           void signInAnonymouslyToFirebase().catch(() => undefined);
         }
       }
@@ -465,7 +495,9 @@ export default function App() {
     }
 
     const remoteCfg = await loganAI.refreshRemoteConfig();
-    await signInAnonymouslyToFirebase().catch(() => undefined);
+    if (!judgeGateRequired) {
+      await signInAnonymouslyToFirebase().catch(() => undefined);
+    }
 
     const updatedStatus = await loganAI.getRuntimeStatus();
     setRuntimeStatus(updatedStatus);
@@ -517,6 +549,37 @@ export default function App() {
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Google Sign-In failed.');
     }
+  };
+
+  const handleJudgeSignIn = async (email: string, password: string) => {
+    const user = await signInWithEmailPasswordToFirebase(email, password);
+    const [remoteCfg, updatedRuntime] = await Promise.all([
+      loganAI.refreshRemoteConfig().catch(() => getFirebaseEcosystemStatus().remoteConfig),
+      loganAI.getRuntimeStatus().catch(() => runtimeStatus),
+    ]);
+    setExternalRemoteAiConfig(remoteCfg);
+    if (updatedRuntime) {
+      setRuntimeStatus(updatedRuntime);
+    }
+    setFirebaseStatus({
+      ...getFirebaseEcosystemStatus(),
+      remoteConfig: remoteCfg,
+    });
+
+    const defaultCloudRoute =
+      !settings.geminiApiKey?.trim() && isCarbonDeepModel(settings.preferredCloudModel)
+        ? CLOUD_MODEL_HYDROGEN
+        : settings.preferredCloudModel?.trim() || CLOUD_MODEL_HYDROGEN;
+
+    const nextSettings: AppSettings = {
+      ...settings,
+      cloudFallbackPermitted: true,
+      preferredCloudModel: defaultCloudRoute,
+    };
+    setSettings(nextSettings);
+    setSelectedCloudModel(defaultCloudRoute);
+    await repo.saveSettings(nextSettings);
+    showToast('success', `Signed in as ${user.email || 'evaluator'}.`);
   };
 
   const handleSignOutFirebase = async () => {
@@ -1044,6 +1107,27 @@ export default function App() {
     );
   }
 
+  if (judgeGateRequired && !judgeAuthorized) {
+    return (
+      <>
+        <JudgeLoginScreen
+          projectId={firebaseStatus.projectId}
+          firebaseConfigured={
+            firebaseStatus.configured ||
+            isFirebaseWebConfigured({
+              firebaseWebConfigJson: settings.firebaseWebConfigJson,
+              appCheckSiteKey: settings.appCheckSiteKey,
+              appCheckDebugToken: settings.appCheckDebugToken,
+            })
+          }
+          allowedJudgeEmail={getAllowedJudgeEmail() || undefined}
+          onSignIn={handleJudgeSignIn}
+        />
+        <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
+      </>
+    );
+  }
+
   if (route === 'onboarding') {
     return (
       <>
@@ -1144,6 +1228,10 @@ export default function App() {
         hideMobileNav={hideMobileNav}
         pipelineStep={pipelineStep}
         wide={wideLayout}
+        judgeSessionEmail={
+          judgeGateRequired && firebaseStatus.authUser?.email ? firebaseStatus.authUser.email : null
+        }
+        onJudgeSignOut={judgeGateRequired ? handleSignOutFirebase : undefined}
       >
         <Suspense fallback={<LoadingState title="Loading view..." />}>
           {route === 'dashboard' && (
@@ -1352,6 +1440,7 @@ export default function App() {
               firebaseStatus={firebaseStatus}
               downloadProgress={downloadProgress}
               storageStats={storageStats}
+              judgeAuthRequired={judgeGateRequired}
               onUpdateSettings={handleUpdateSettings}
               onRefreshRuntime={refreshRuntime}
               onRefreshRemoteConfig={handleRefreshRemoteConfig}

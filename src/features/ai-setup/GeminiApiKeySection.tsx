@@ -56,8 +56,11 @@ export function GeminiApiKeySection({
               Option 3 · Gemini API Key (Any Android device or browser)
             </h2>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              Works on every phone &amp; browser without a Firebase project. Uses{' '}
-              <span className="font-mono">{activeCloudModel}</span> on sanitized logs only.
+              Works on every phone &amp; browser without a Firebase project.{' '}
+              <span className="font-mono">gemini-4-hydrogen</span> is the free default cloud route;
+              saving your own paid API key here also unlocks{' '}
+              <span className="font-mono">gemini-4-carbon</span> (10-step deep reasoning) on
+              sanitized logs only.
             </p>
           </div>
         </div>

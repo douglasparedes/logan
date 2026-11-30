@@ -31,12 +31,11 @@ export function EvaluatorGuideCard({ open, onToggle }: EvaluatorGuideCardProps) 
         <div className="border-t border-[var(--border-subtle)] px-4 py-3.5 space-y-2.5 text-xs text-[var(--text-secondary)] leading-relaxed bg-[var(--bg-well)]/50">
           <p>
             <strong className="text-[var(--text-primary)]">1. Fastest Cloud Setup (30s):</strong>{' '}
-            Paste a free Google AI Studio key in <strong>Option 3</strong> below (or set{' '}
+            <span className="font-mono">gemini-4-hydrogen</span> is active as the default free cloud
+            route. Paste a Google AI Studio key in <strong>Option 3</strong> below (or set{' '}
             <span className="font-mono">VITE_GEMINI_API_KEY</span> in{' '}
-            <span className="font-mono">.env.local</span>). Immediately enables multi-step cloud
-            investigations with both <span className="font-mono">gemini-4-hydrogen</span> and{' '}
-            <span className="font-mono">gemini-4-carbon</span> on Web and Android—no Firebase
-            project needed.
+            <span className="font-mono">.env.local</span>); a paid API key is required to run{' '}
+            <span className="font-mono">gemini-4-carbon</span>.
           </p>
           <p>
             <strong className="text-[var(--text-primary)]">

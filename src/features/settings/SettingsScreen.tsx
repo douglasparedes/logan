@@ -20,6 +20,7 @@ interface SettingsScreenProps {
   firebaseStatus: FirebaseEcosystemStatus;
   downloadProgress: number | null;
   storageStats: StorageStats | null;
+  judgeAuthRequired?: boolean;
   onUpdateSettings: (next: AppSettings) => void;
   onRefreshRuntime: () => Promise<void> | void;
   onRefreshRemoteConfig: () => Promise<void> | void;
@@ -41,6 +42,7 @@ export function SettingsScreen({
   firebaseStatus,
   downloadProgress,
   storageStats,
+  judgeAuthRequired = false,
   onUpdateSettings,
   onRefreshRuntime,
   onRefreshRemoteConfig,
@@ -202,6 +204,7 @@ export function SettingsScreen({
             isDownloadingModel={isDownloadingModel}
             isWarmingUpModel={isWarmingUpModel}
             isAuthBusy={isAuthBusy}
+            judgeAuthRequired={judgeAuthRequired}
             onUpdateSettings={onUpdateSettings}
             onOpenAiSetup={onOpenAiSetup}
             onRefreshRuntime={handleRefreshClick}

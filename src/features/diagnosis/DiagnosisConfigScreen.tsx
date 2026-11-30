@@ -102,8 +102,14 @@ export function DiagnosisConfigScreen({
 
   const firebaseHybridConfigured = Boolean(runtimeStatus?.hybridAvailable);
   const cloudBackendReady = Boolean(firebaseHybridConfigured || hasGeminiApiKey);
+  const carbonRequiresPaidApiKey =
+    !isAndroid && isCarbonDeepModel(activeCloudModel) && !hasGeminiApiKey;
   const primaryDisabled =
-    isCloudMode && (!cloudFallbackPermitted || !explicitCloudConsent || !cloudBackendReady);
+    isCloudMode &&
+    (!cloudFallbackPermitted ||
+      !explicitCloudConsent ||
+      !cloudBackendReady ||
+      carbonRequiresPaidApiKey);
 
   const outboundPreviewText = useMemo(() => {
     if (!isCloudMode) return '';
@@ -459,6 +465,30 @@ export function DiagnosisConfigScreen({
                       </button>
                     </div>
                   )}
+
+                {carbonRequiresPaidApiKey && (
+                  <Alert tone="warning" title="Gemini 4 Carbon requires your own paid API key">
+                    <div className="space-y-2.5">
+                      <p>
+                        <span className="font-mono">gemini-4-hydrogen</span> is the default cloud
+                        model included on this deployment. <span className="font-mono">gemini-4-carbon</span>{' '}
+                        works only when you configure your own paid Gemini API key in AI Setup.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => onSelectCloudModel?.(CLOUD_MODEL_HYDROGEN)}
+                        >
+                          Use Gemini 4 Hydrogen (default)
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={onOpenAiSetup}>
+                          Add own/paid API key
+                        </Button>
+                      </div>
+                    </div>
+                  </Alert>
+                )}
               </div>
 
               {!cloudBackendReady && (

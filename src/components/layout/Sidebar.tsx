@@ -1,4 +1,4 @@
-import { Home, Plus, Clock, SlidersHorizontal } from 'lucide-react';
+import { Home, LogOut, Plus, Clock, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import type { AppRoute } from '../../app/routes';
 import { Mark, Wordmark } from '../ui/Brand';
 
@@ -6,6 +6,8 @@ interface SidebarProps {
   currentRoute: AppRoute;
   activeSection?: 'dashboard' | 'new-analysis' | 'history' | 'settings';
   onNavigate: (route: AppRoute) => void;
+  judgeSessionEmail?: string | null;
+  onJudgeSignOut?: () => void;
 }
 
 const NAV_ITEMS: Array<{ route: AppRoute; label: string; icon: typeof Home }> = [
@@ -14,7 +16,13 @@ const NAV_ITEMS: Array<{ route: AppRoute; label: string; icon: typeof Home }> = 
   { route: 'settings', label: 'Settings', icon: SlidersHorizontal },
 ];
 
-export function Sidebar({ currentRoute, activeSection, onNavigate }: SidebarProps) {
+export function Sidebar({
+  currentRoute,
+  activeSection,
+  onNavigate,
+  judgeSessionEmail,
+  onJudgeSignOut,
+}: SidebarProps) {
   const isAnalysisFlow =
     currentRoute === 'new-analysis' ||
     currentRoute === 'security-scan' ||
@@ -78,6 +86,35 @@ export function Sidebar({ currentRoute, activeSection, onNavigate }: SidebarProp
           );
         })}
       </nav>
+
+      {judgeSessionEmail && (
+        <div className="px-3 pb-3">
+          <div className="rounded-[9px] border border-[var(--border-subtle)] bg-[var(--bg-well)] p-2.5 space-y-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <ShieldCheck
+                className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0"
+                aria-hidden="true"
+              />
+              <span
+                title={judgeSessionEmail}
+                className="font-mono text-[11px] text-[var(--text-secondary)] truncate"
+              >
+                {judgeSessionEmail}
+              </span>
+            </div>
+            {onJudgeSignOut && (
+              <button
+                type="button"
+                onClick={onJudgeSignOut}
+                className="w-full min-h-[34px] px-2.5 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer logan-focus-ring transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Sign out</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="px-5 py-4 border-t border-[var(--border-subtle)] font-mono text-[11px] text-[var(--text-muted)]">
         Debug smarter. Leak less.

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, LogOut } from 'lucide-react';
 import type { AppRoute } from '../../app/routes';
 import { Mark, Wordmark } from '../ui/Brand';
 import { Sidebar } from './Sidebar';
@@ -14,6 +14,8 @@ interface AppShellProps {
   hideMobileNav?: boolean;
   pipelineStep?: 1 | 2 | 3 | null;
   wide?: boolean;
+  judgeSessionEmail?: string | null;
+  onJudgeSignOut?: () => void;
   children: ReactNode;
 }
 
@@ -32,6 +34,8 @@ export function AppShell({
   hideMobileNav = false,
   pipelineStep = null,
   wide = false,
+  judgeSessionEmail,
+  onJudgeSignOut,
   children,
 }: AppShellProps) {
   return (
@@ -43,7 +47,13 @@ export function AppShell({
         Skip to main content
       </a>
 
-      <Sidebar currentRoute={currentRoute} activeSection={activeSection} onNavigate={onNavigate} />
+      <Sidebar
+        currentRoute={currentRoute}
+        activeSection={activeSection}
+        onNavigate={onNavigate}
+        judgeSessionEmail={judgeSessionEmail}
+        onJudgeSignOut={onJudgeSignOut}
+      />
 
       <div className="flex-1 flex flex-col min-w-0">
         {/* Safe-area-aware mobile & tablet top bar (<1024px) */}
@@ -102,12 +112,25 @@ export function AppShell({
                 </span>
               </div>
             ) : (
-              mobileTitle &&
-              !onMobileBack && (
-                <span className="font-mono text-[11px] uppercase tracking-[0.07em] text-[var(--text-muted)] truncate">
-                  {mobileTitle}
-                </span>
-              )
+              <div className="flex items-center gap-2 shrink-0 min-w-0">
+                {mobileTitle && !onMobileBack && (
+                  <span className="font-mono text-[11px] uppercase tracking-[0.07em] text-[var(--text-muted)] truncate">
+                    {mobileTitle}
+                  </span>
+                )}
+                {judgeSessionEmail && onJudgeSignOut && (
+                  <button
+                    type="button"
+                    onClick={onJudgeSignOut}
+                    aria-label={`Sign out (${judgeSessionEmail})`}
+                    title={`Signed in as ${judgeSessionEmail} — Sign out`}
+                    className="min-h-[44px] px-2.5 inline-flex items-center gap-1.5 rounded-[8px] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] logan-focus-ring cursor-pointer transition-colors shrink-0"
+                  >
+                    <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span className="hidden sm:inline">Sign out</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </header>
