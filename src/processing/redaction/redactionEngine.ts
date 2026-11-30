@@ -2,9 +2,11 @@ import {
   ConfidenceLevel,
   SecretCategory,
   type CustomRedactionPattern,
+  type RedactionRecord,
   type RedactionResult,
   type SecretFinding,
   type SecurityFindingSummary,
+  type StructuredDiagnosis,
 } from '../../core/domain/types';
 import { detectSensitiveData } from '../detection/secretDetector';
 
@@ -241,4 +243,207 @@ export function sanitizeGeneratedText(
     sanitizedText: working,
     redactionsApplied,
   };
+}
+
+/**
+ * Reconstructs synthetic `SecretFinding` scrubbers from persisted `RedactionRecord`s
+ * so re-opened saved analyses still mask known original secrets on export/share.
+ */
+export function redactionRecordsToSecretFindings(records: RedactionRecord[] = []): SecretFinding[] {
+  return records
+    .filter(
+      (r) =>
+        Boolean(r.originalValue) &&
+        r.originalValue !== '[NOT_STORED]' &&
+        r.originalValue.trim().length >= 4
+    )
+    .map((r, idx) => ({
+      id: r.id || `saved_finding_${idx + 1}`,
+      category: r.category,
+      placeholder: r.placeholder || '[REDACTED]',
+      originalValue: r.originalValue,
+      lineNumber: r.lineNumber || 1,
+      startIndex: 0,
+      endIndex: r.originalValue.length,
+      columnStart: 1,
+      columnEnd: 1 + r.originalValue.length,
+      isRedacted: true,
+      isFalsePositive: false,
+      confidence: ConfidenceLevel.HIGH,
+      contextSnippet: '',
+    }));
+}
+
+/**
+ * Collapses small-model n-gram / sentence repetition loops (e.g. quantized 1B int4 models
+ * repeating the same sentence 20 times) while preserving distinct technical sentences.
+ */
+export function collapseRepetitiveProse(raw: string, maxChars = 600): string {
+  if (!raw) return '';
+  const normalized = raw.replace(/[ \t]+/g, ' ').trim();
+  if (!normalized) return '';
+
+  const segments = normalized.split(/(?<=[.!?])\s+/);
+  const deduped: string[] = [];
+  const seenKeys = new Set<string>();
+  for (const seg of segments) {
+    const trimmed = seg.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (key.length >= 16 && seenKeys.has(key)) {
+      continue;
+    }
+    if (key.length >= 16) {
+      seenKeys.add(key);
+    }
+    deduped.push(trimmed);
+  }
+
+  let joined = deduped.join(' ');
+  // Collapse inline unpunctuated phrase loops (4-10 word span repeated >= 2 times)
+  joined = joined.replace(/\b((?:\S+\s+){3,9}\S+)(?:\s+\1)+/gi, '$1');
+
+  if (joined.length <= maxChars) return joined;
+  const cut = joined.slice(0, maxChars);
+  const lastPeriod = cut.lastIndexOf('.');
+  if (lastPeriod >= Math.floor(maxChars * 0.5)) {
+    return cut.slice(0, lastPeriod + 1).trim();
+  }
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > 40 ? cut.slice(0, lastSpace) : cut).replace(/[,;:]+$/, '')}...`;
+}
+
+/**
+ * Scrubs all text fields of a `StructuredDiagnosis` so locally restored secrets
+ * (`isRedacted: false`, `isFalsePositive: false`) never persist into saved history,
+ * Markdown/JSON exports, or Cloud Firestore sync.
+ */
+export function sanitizeStructuredDiagnosis(
+  diagnosis: StructuredDiagnosis,
+  knownFindings: SecretFinding[] = [],
+  customPatterns: CustomRedactionPattern[] = []
+): StructuredDiagnosis {
+  const scrub = (text: string, maxChars = 600): string =>
+    collapseRepetitiveProse(
+      sanitizeGeneratedText(text, knownFindings, customPatterns).sanitizedText,
+      maxChars
+    );
+  const scrubVerbatim = (text: string): string =>
+    sanitizeGeneratedText(text, knownFindings, customPatterns).sanitizedText;
+
+  return {
+    ...diagnosis,
+    title: scrub(diagnosis.title, 180),
+    summary: scrub(diagnosis.summary, 600),
+    probableCauses: diagnosis.probableCauses.map((c) => ({
+      ...c,
+      title: scrub(c.title, 180),
+      explanation: scrub(c.explanation, 600),
+    })),
+    evidence: diagnosis.evidence.map((e) => ({
+      ...e,
+      explanation: scrub(e.explanation, 360),
+      excerpt: scrubVerbatim(e.excerpt),
+    })),
+    recommendedSteps: diagnosis.recommendedSteps.map((s) => ({
+      ...s,
+      title: scrub(s.title, 180),
+      explanation: scrub(s.explanation, 600),
+    })),
+    missingContext: diagnosis.missingContext.map((m) => scrub(m, 360)),
+    caveats: diagnosis.caveats.map((c) => scrub(c, 360)),
+  };
+}
+
+export interface LeakPreventionGuidance {
+  category: SecretCategory;
+  title: string;
+  recommendation: string;
+  codeHint: string;
+}
+
+/**
+ * Generates actionable logger-hardening guidance ("Fix the Leak, Not Just the Crash")
+ * tailored to the categories of sensitive exposures detected in the log.
+ */
+export function buildLeakPreventionGuidance(
+  summaries: Array<{ category: SecretCategory; count?: number }>
+): LeakPreventionGuidance[] {
+  const seen = new Set<SecretCategory>();
+  const items: LeakPreventionGuidance[] = [];
+
+  for (const entry of summaries) {
+    if (seen.has(entry.category)) continue;
+    seen.add(entry.category);
+
+    switch (entry.category) {
+      case SecretCategory.JWT:
+      case SecretCategory.BEARER_TOKEN:
+        items.push({
+          category: entry.category,
+          title: 'Scrub Authorization & Cookie headers in HTTP/logger middleware',
+          recommendation:
+            'Never serialize raw request headers on 401/500 paths; configure logger path redaction and rotate any long-lived token exposed in plaintext.',
+          codeHint:
+            `// Pino / Node logger redaction:\nlogger = pino({ redact: ['req.headers.authorization', 'req.headers.cookie', '*.token', '*.jwt'] });`,
+        });
+        break;
+      case SecretCategory.DATABASE_URL:
+      case SecretCategory.CONNECTION_STRING:
+      case SecretCategory.PASSWORD:
+        items.push({
+          category: entry.category,
+          title: 'Strip credentials before logging DB URLs or config objects',
+          recommendation:
+            'Format connection strings via URL parsing (`url.password = ""`) before logging startup/pool diagnostics, and rotate leaked DB credentials.',
+          codeHint:
+            `const safeUrl = new URL(process.env.DATABASE_URL); safeUrl.password = '[REDACTED]'; logger.info({ db: safeUrl.toString() });`,
+        });
+        break;
+      case SecretCategory.API_KEY:
+      case SecretCategory.CLOUD_KEY:
+      case SecretCategory.AWS_CREDENTIAL:
+        items.push({
+          category: entry.category,
+          title: 'Revoke exposed API/cloud keys & remove query-string secrets',
+          recommendation:
+            'Move API keys out of URL query parameters (`?api_key=...` leaks into access logs) into headers, scrub `x-api-key`, and rotate exposed keys.',
+          codeHint:
+            `// Scrub query secrets & API key headers before logging:\nredact: ['req.headers["x-api-key"]', 'req.query.api_key', 'req.query.token']`,
+        });
+        break;
+      case SecretCategory.PRIVATE_KEY:
+        items.push({
+          category: entry.category,
+          title: 'Rotate exposed PEM key & load key material by secret reference',
+          recommendation:
+            'Never dump environment dicts or TLS key buffers to stdout; mount keys from KMS/Secret Manager or file paths and rotate the compromised keypair immediately.',
+          codeHint:
+            `// Log key fingerprint/KID only, never raw PEM material:\nlogger.info({ tlsKeyLoaded: true, keyId: cert.serialNumber });`,
+        });
+        break;
+      case SecretCategory.EMAIL:
+        items.push({
+          category: entry.category,
+          title: 'Log opaque user IDs instead of raw user email PII',
+          recommendation:
+            'Replace plaintext email addresses in application logs with internal `userId` or a salted hash to stay GDPR/SOC2 compliant.',
+          codeHint:
+            `logger.warn({ userId: user.id }, 'Authentication rejected'); // Omit user.email`,
+        });
+        break;
+      default:
+        items.push({
+          category: entry.category,
+          title: `Mask ${entry.category} values at the logger boundary`,
+          recommendation:
+            'Add a structured log serializer/filter so internal endpoints and custom identifiers are masked before reaching log sinks.',
+          codeHint:
+            `// Attach a log filter / redaction rule before transport emission`,
+        });
+        break;
+    }
+  }
+
+  return items;
 }

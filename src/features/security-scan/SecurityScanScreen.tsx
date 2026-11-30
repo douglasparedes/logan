@@ -26,6 +26,7 @@ interface SecurityScanScreenProps {
   findings: SecretFinding[];
   onBackToLog: () => void;
   onProceedToReview: () => void;
+  onSkipToDiagnosis?: () => void;
 }
 
 export function SecurityScanScreen({
@@ -35,6 +36,7 @@ export function SecurityScanScreen({
   findings,
   onBackToLog,
   onProceedToReview,
+  onSkipToDiagnosis,
 }: SecurityScanScreenProps) {
   const categoryBreakdown = useMemo(() => {
     const counts = new Map<string, number>();
@@ -214,10 +216,24 @@ export function SecurityScanScreen({
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               <span>Back to log</span>
             </Button>
-            <Button size="lg" onClick={onProceedToReview}>
-              <span>Review redactions</span>
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </Button>
+            <div className="flex items-center gap-2.5">
+              {findings.length === 0 && onSkipToDiagnosis ? (
+                <>
+                  <Button variant="secondary" size="md" onClick={onProceedToReview}>
+                    <span>Inspect preview &amp; manual mask</span>
+                  </Button>
+                  <Button size="lg" onClick={onSkipToDiagnosis}>
+                    <span>Skip to diagnosis</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </Button>
+                </>
+              ) : (
+                <Button size="lg" onClick={onProceedToReview}>
+                  <span>Review redactions</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Button>
+              )}
+            </div>
           </div>
 
           {/* Mobile & Tablet Sticky Bottom Action Bar (< 1024px) */}
@@ -225,12 +241,24 @@ export function SecurityScanScreen({
             <div className="max-w-2xl mx-auto flex items-center gap-2">
               <Button variant="secondary" size="md" onClick={onBackToLog}>
                 <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                <span>Back to log</span>
+                <span>Back</span>
               </Button>
-              <Button size="lg" onClick={onProceedToReview} className="flex-1">
-                <span>Review redactions</span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </Button>
+              {findings.length === 0 && onSkipToDiagnosis ? (
+                <>
+                  <Button variant="secondary" size="md" onClick={onProceedToReview}>
+                    <span>Preview</span>
+                  </Button>
+                  <Button size="lg" onClick={onSkipToDiagnosis} className="flex-1">
+                    <span>Skip to diagnosis</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </Button>
+                </>
+              ) : (
+                <Button size="lg" onClick={onProceedToReview} className="flex-1">
+                  <span>Review redactions</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Button>
+              )}
             </div>
           </div>
         </div>

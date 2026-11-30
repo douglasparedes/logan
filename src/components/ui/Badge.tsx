@@ -32,7 +32,7 @@ export function Badge({
 }: BadgeProps) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 min-h-[22px] px-2 py-0.5 rounded-[5px] text-[11px] font-semibold tracking-[0.01em] whitespace-nowrap ${
+      className={`inline-flex items-center gap-1.5 min-h-[22px] max-w-full px-2 py-0.5 rounded-[5px] text-[11px] font-semibold tracking-[0.01em] whitespace-nowrap truncate ${
         mono ? 'font-mono' : ''
       } ${TONE_CLASSES[tone]} ${className}`}
     >

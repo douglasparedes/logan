@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 
 interface GeminiApiKeySectionProps {
+  isAndroid?: boolean;
   activeCloudModel: string;
   hasSavedKey: boolean;
   apiKeyInput: string;
@@ -19,6 +20,7 @@ interface GeminiApiKeySectionProps {
 }
 
 export function GeminiApiKeySection({
+  isAndroid = false,
   activeCloudModel,
   hasSavedKey,
   apiKeyInput,
@@ -118,7 +120,10 @@ export function GeminiApiKeySection({
           >
             aistudio.google.com/apikey
           </button>
-          . Stored encrypted on this device.
+          .{' '}
+          {isAndroid
+            ? 'Stored encrypted via SQLCipher + Android Keystore on this device.'
+            : 'Stored locally in browser IndexedDB on this device (never uploaded).'}
         </p>
 
         {keyError && (

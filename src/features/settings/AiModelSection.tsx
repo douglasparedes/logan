@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   ChevronRight,
   Cpu,
@@ -89,6 +90,21 @@ export function AiModelSection({
   onSignOutFirebase,
 }: AiModelSectionProps) {
   const isNanoReady = runtimeStatus?.availability === RuntimeAvailabilityStatus.AVAILABLE;
+  const [draftCloudModel, setDraftCloudModel] = useState(settings.preferredCloudModel ?? '');
+
+  useEffect(() => {
+    setDraftCloudModel(settings.preferredCloudModel ?? '');
+  }, [settings.preferredCloudModel]);
+
+  const commitDraftCloudModel = () => {
+    const trimmed = draftCloudModel.trim();
+    if (trimmed !== (settings.preferredCloudModel ?? '').trim()) {
+      onUpdateSettings({
+        ...settings,
+        preferredCloudModel: trimmed,
+      });
+    }
+  };
 
   return (
     <section aria-labelledby="settings-ai" className="space-y-3">
@@ -196,13 +212,14 @@ export function AiModelSection({
                   id="preferred-cloud-model-input"
                   type="text"
                   mono
-                  value={settings.preferredCloudModel ?? ''}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      ...settings,
-                      preferredCloudModel: e.target.value,
-                    })
-                  }
+                  value={draftCloudModel}
+                  onChange={(e) => setDraftCloudModel(e.target.value)}
+                  onBlur={commitDraftCloudModel}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    }
+                  }}
                   placeholder={activeCloudModel}
                 />
               </div>

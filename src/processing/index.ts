@@ -1,11 +1,19 @@
 export { parseLogContent } from './parser/logParser';
-export { detectSensitiveData } from './detection/secretDetector';
+export {
+  MAX_CUSTOM_REGEX_LENGTH,
+  detectSensitiveData,
+  validateSafeCustomRegex,
+} from './detection/secretDetector';
 export {
   addManualRedactionFindings,
   applyRedactions,
   buildCloudSafeLog,
+  buildLeakPreventionGuidance,
+  redactionRecordsToSecretFindings,
   sanitizeGeneratedText,
+  sanitizeStructuredDiagnosis,
   summarizeSecurityFindings,
+  type LeakPreventionGuidance,
 } from './redaction/redactionEngine';
 export { runDeterministicDiagnosis } from './analyzer/deterministicAnalyzer';
 export { buildNumberedLogWindow, groundDiagnosisEvidence } from './windowing/logWindowing';

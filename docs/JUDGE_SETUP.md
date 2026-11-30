@@ -8,7 +8,7 @@ To evaluate **live AI investigations**—including **Gemini 4 Hydrogen** (fast 6
 
 ## Path A · Full Firebase AI Logic + App Check + Ecosystem Setup (~3 Minutes)
 
-Recommended primary evaluation path covering **Firebase AI Logic** (`ONLY_ON_DEVICE` Gemini Nano + `ONLY_IN_CLOUD` Gemini 4 Hydrogen & Carbon), **Firebase App Check** (with debug tokens), **Firebase Remote Config** (`remote_config.json`), **Firebase Authentication**, and **Cloud Firestore** (`firestore.rules`):
+Recommended primary evaluation path covering **Firebase AI Logic** (`ONLY_ON_DEVICE` Gemini Nano 4 + `PREFER_ON_DEVICE` Hybrid + `ONLY_IN_CLOUD` Gemini 4 Hydrogen & Carbon), **Firebase App Check** (with debug tokens), **Firebase Remote Config** (`remote_config.json`), **Firebase Authentication**, and **Cloud Firestore** (`firestore.rules`):
 
 ### 1. Provision Firebase AI Logic & Firebase Services
 ```bash
@@ -49,7 +49,7 @@ npx -y firebase-tools@latest deploy --only firestore:rules,remoteconfig,auth
   - Ensure **Android AICore** is updated via Google Play and **Developer options → AICore Settings → AICore Persistent** is enabled.
   - Select **Private local investigation** (`ONLY_ON_DEVICE` via `com.google.firebase:firebase-ai-ondevice`)—runs 100% offline even in Airplane Mode.
 - **Phones Without AICore Support:**
-  - `logan` honestly reports hardware unavailability (never fakes Gemini Nano) and offers an optional **Google Gemma 3 1B IT (`int4`, GPU/CPU, 2048 KV window)** local MediaPipe runtime in **AI Setup** or instant offline deterministic triage.
+  - `logan` honestly reports hardware unavailability (never fakes Gemini Nano) and offers an optional **Google Gemma 3 1B IT (`int4`, GPU/CPU, 1280 KV window)** local MediaPipe runtime in **AI Setup** or instant offline deterministic triage.
 
 ---
 
@@ -65,9 +65,11 @@ If you want to test **`gemini-4-hydrogen`** and **`gemini-4-carbon`** immediatel
 
 ## 2-Minute Feature Walkthrough for Judges
 
-1. **Import & Redact Locally:** Click **New analysis → Sample logs → PostgreSQL Connection Refused** → **Scan for sensitive data** → **Review redactions**. Inspect masked JWTs, DB URLs, and private IPs; try **Restore locally** on one item to verify `logan` automatically re-masks it before any cloud call.
-2. **Select Gemini 4 Hydrogen vs. Gemini 4 Carbon:** Click **Continue to diagnosis** → choose **Deep cloud investigation** → toggle between **Gemini 4 Hydrogen (`Standard · 6 steps`)** and **Gemini 4 Carbon (`Advanced · 10 steps`)**, preview the exact outbound sanitized bundle, check the consent box, and start the investigation.
-3. **Inspect Epistemic Separation & Deterministic Verification:** On the **Diagnosis report**, observe how **Observed facts** (backed by clickable `ev_001` line citations) are strictly separated from **Root-cause hypotheses** (`AI hypothesis`), and expand **Verification details** + **Investigation activity** to inspect the deterministic code checks and read-only tool trace.
-4. **Share Safely & Generate an AI Code Agent Fix Prompt:**
-   - Click **AI fix prompt** (or **Copy AI fix prompt** in the *Fix with an AI code agent* card) to preview/copy a structured, secret-scrubbed remediation prompt ready for Claude Code, Cursor, Antigravity, Copilot, or Codex—with a toggle for **With sanitized excerpts** vs. **Diagnosis only**.
-   - Click **Share result** vs. **Share evidence** to see separate, final-scrubbed exports for the diagnosis summary and bounded log excerpts.
+1. **1-Click Adversarial Demo (5 Seconds):** From the Dashboard, click **Try instant demo** to watch `logan` locally intercept leaked `Cookie`, `x-api-key`, and OAuth tokens while neutralizing an untrusted `User-Agent` prompt-injection attack.
+2. **Import, Compare Baseline & Redact Locally:** Click **New analysis → Sample logs → PostgreSQL Connection Refused (+ Baseline Diff)** → **Scan for sensitive data** → **Review redactions**. Inspect masked JWTs, DB URLs, and private IPs; highlight any token in the preview to mask it in one tap, or click **Restore locally** on one item to verify `logan` automatically re-masks it before any hybrid/cloud call.
+3. **Test All 3 Firebase AI Logic Modes (`ONLY_ON_DEVICE`, `PREFER_ON_DEVICE`, `ONLY_IN_CLOUD`):** Click **Continue to diagnosis** and test:
+   - **Private local investigation (`ONLY_ON_DEVICE`):** Runs Gemini Nano strictly on-device in Chrome or Android AICore.
+   - **Firebase AI Logic hybrid inference (`PREFER_ON_DEVICE`):** Automatically uses on-device Gemini Nano when available and falls back to App Check–protected cloud Gemini on sanitized logs, reporting exact `response.inferenceSource`.
+   - **Deep cloud investigation (`ONLY_IN_CLOUD`):** Multi-step read-only tool loop—toggle between **Gemini 4 Hydrogen (`Standard · 6 steps`)** and **Gemini 4 Carbon (`Advanced · 10 steps`)**, preview the outbound sanitized bundle, check consent, and run.
+4. **Inspect Epistemic Separation, Baseline Diff & Grounded Q&A:** On the **Diagnosis report**, inspect the **Baseline comparison diff**, observe how **Observed facts** (backed by clickable `ev_001` line citations) are separated from **Root-cause hypotheses**, ask a question in **Ask a follow-up question**, and inspect **Prevent future secret leaks** logger-hardening code.
+5. **Share Safely & Generate an AI Code Agent Fix Prompt:** Click **AI fix prompt** (or **Copy AI fix prompt**) to preview/copy a secret-scrubbed remediation brief (with codebase pointers + logger leak-fix guidance) ready for Antigravity, Claude Code, Cursor, Copilot, or Codex.

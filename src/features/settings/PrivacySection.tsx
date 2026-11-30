@@ -11,6 +11,7 @@ import { SectionHeader } from '../../components/ui/SectionHeader';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 
 interface PrivacySectionProps {
+  isAndroid?: boolean;
   settings: AppSettings;
   firebaseStatus: FirebaseEcosystemStatus;
   newPatternLabel: string;
@@ -68,6 +69,7 @@ function SwitchControl({
 }
 
 export function PrivacySection({
+  isAndroid = false,
   settings,
   firebaseStatus,
   newPatternLabel,
@@ -105,10 +107,8 @@ export function PrivacySection({
             }
             options={[
               { value: InferenceMode.LOCAL_ONLY, label: 'Local only' },
+              { value: InferenceMode.HYBRID_ALLOWED, label: 'Hybrid' },
               { value: InferenceMode.CLOUD_ONLY, label: 'Deep cloud' },
-              ...(settings.defaultInferenceMode === InferenceMode.HYBRID_ALLOWED
-                ? [{ value: InferenceMode.HYBRID_ALLOWED, label: 'Hybrid' }]
-                : []),
             ]}
           />
         </div>
@@ -141,8 +141,10 @@ export function PrivacySection({
               Store original unredacted log locally when saving
             </div>
             <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              Off by default. On Android, stored originals are encrypted via SQLCipher + Android
-              Keystore and never leave this device.
+              Off by default.{' '}
+              {isAndroid
+                ? 'On Android, stored originals are encrypted at rest via SQLCipher + Android Keystore and never leave this device.'
+                : 'In browser mode, stored originals are kept strictly in local IndexedDB (unencrypted browser storage) and never leave this device.'}
             </div>
           </div>
           <SwitchControl

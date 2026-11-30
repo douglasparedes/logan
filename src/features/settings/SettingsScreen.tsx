@@ -7,6 +7,7 @@ import {
   type RuntimeStatus,
 } from '../../core/domain/types';
 import type { StorageStats } from '../../core/interfaces/storage';
+import { validateSafeCustomRegex } from '../../processing';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { AiModelSection } from './AiModelSection';
 import { GeneralSection } from './GeneralSection';
@@ -74,10 +75,13 @@ export function SettingsScreen({
       setPatternError('Provide both a pattern label and a regular expression.');
       return;
     }
-    try {
-      new RegExp(pattern);
-    } catch {
-      setPatternError('Invalid regular expression syntax.');
+    if (settings.customPatterns.length >= 10) {
+      setPatternError('Maximum of 10 custom patterns reached. Remove an existing pattern first.');
+      return;
+    }
+    const validation = validateSafeCustomRegex(pattern);
+    if (!validation.valid) {
+      setPatternError(validation.error || 'Invalid regular expression syntax.');
       return;
     }
 
@@ -212,6 +216,7 @@ export function SettingsScreen({
 
         <div className="space-y-6 min-w-0">
           <PrivacySection
+            isAndroid={runtimeStatus?.platform === 'android-capacitor'}
             settings={settings}
             firebaseStatus={firebaseStatus}
             newPatternLabel={newPatternLabel}

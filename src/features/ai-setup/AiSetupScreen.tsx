@@ -248,7 +248,7 @@ export function AiSetupScreen({
         cloudFallbackPermitted: true,
         defaultInferenceMode: nanoAvailable
           ? settings.defaultInferenceMode
-          : InferenceMode.HYBRID_ALLOWED,
+          : InferenceMode.CLOUD_ONLY,
       });
       setKeySuccess('Gemini API key verified and saved locally on this device.');
     } finally {
@@ -370,6 +370,7 @@ export function AiSetupScreen({
 
         <div className="lg:col-start-1 min-w-0">
           <GeminiApiKeySection
+            isAndroid={isAndroid}
             activeCloudModel={activeCloudModel}
             hasSavedKey={hasSavedKey}
             apiKeyInput={apiKeyInput}
@@ -403,10 +404,20 @@ export function AiSetupScreen({
         <Button variant="secondary" size="md" onClick={onBackToDashboard}>
           Back to dashboard
         </Button>
-        <Button size="md" disabled={!aiReady} onClick={onContinueToAnalysis}>
-          <span>{aiReady ? 'Continue to log analysis' : 'Complete AI setup to continue'}</span>
-          <ArrowRight className="w-4 h-4" aria-hidden="true" />
-        </Button>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          {!aiReady && (
+            <Button variant="secondary" size="md" onClick={onContinueToAnalysis}>
+              <span>Continue with offline local rules</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </Button>
+          )}
+          {aiReady && (
+            <Button size="md" onClick={onContinueToAnalysis}>
+              <span>Continue to log analysis</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Gemma 3 License & Download Guide Drawer */}

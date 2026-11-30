@@ -1,8 +1,9 @@
-import { AlertTriangle, Check } from 'lucide-react';
+import { AlertTriangle, Check, GitCompareArrows } from 'lucide-react';
 import type {
   EvidenceReference,
   InvestigationResult,
 } from '../../../core/domain/investigationTypes';
+import { sanitizeSourceName } from '../../../processing';
 import { Badge } from '../../../components/ui/Badge';
 import { ClaimCard } from '../../../components/ui/ClaimCard';
 import { SectionHeader } from '../../../components/ui/SectionHeader';
@@ -19,8 +20,65 @@ export function FindingsSection({
   evidenceById,
   onJumpToEvidence,
 }: FindingsSectionProps) {
+  const cmp = investigation.comparison;
+
   return (
     <div className="space-y-7">
+      {/* Optional Baseline / Multi-Log Comparison Diff */}
+      {cmp && (
+        <section aria-labelledby="comparison-diff-heading" className="space-y-3">
+          <SectionHeader
+            id="comparison-diff-heading"
+            title="Baseline comparison diff"
+            subtitle={`Compared against sanitized ${sanitizeSourceName(cmp.baselineSourceName)}`}
+            right={
+              <Badge tone="accent" mono>
+                <GitCompareArrows className="w-3 h-3" aria-hidden="true" />
+                <span>Diff</span>
+              </Badge>
+            }
+          />
+
+          <div className="surface-card p-4 space-y-3">
+            <p className="text-sm text-[var(--text-primary)] leading-relaxed">{cmp.summaryText}</p>
+            {(cmp.newExceptionTypes.length > 0 ||
+              cmp.newErrorCodes.length > 0 ||
+              cmp.newHttpStatuses.length > 0 ||
+              cmp.resolvedExceptionTypes.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {cmp.newExceptionTypes.map((exc) => (
+                  <Badge key={`new_exc_${exc}`} tone="danger" mono>
+                    + {exc}
+                  </Badge>
+                ))}
+                {cmp.newErrorCodes
+                  .filter(
+                    (code) =>
+                      !cmp.newExceptionTypes.some(
+                        (exc) => exc.toLowerCase() === code.toLowerCase()
+                      )
+                  )
+                  .map((code) => (
+                    <Badge key={`new_code_${code}`} tone="warning" mono>
+                      + {code}
+                    </Badge>
+                  ))}
+                {cmp.newHttpStatuses.map((st) => (
+                  <Badge key={`new_http_${st}`} tone="warning" mono>
+                    + HTTP {st}
+                  </Badge>
+                ))}
+                {cmp.resolvedExceptionTypes.map((res) => (
+                  <Badge key={`res_exc_${res}`} tone="ok" mono>
+                    resolved: {res}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* 3. Observed Facts (What the logs directly show — solid green-tinted boxes) */}
       <section aria-labelledby="observed-facts-heading" className="space-y-3">
         <SectionHeader

@@ -6,7 +6,11 @@ import type {
 } from '../domain/investigationTypes';
 import type { CustomRedactionPattern, SecretFinding } from '../domain/types';
 import { loganAI } from '../../ai/orchestration/loganAIService';
-import { sanitizeGeneratedText, sanitizeSourceName } from '../../processing';
+import {
+  buildLeakPreventionGuidance,
+  sanitizeGeneratedText,
+  sanitizeSourceName,
+} from '../../processing';
 import { triggerFileDownload } from './exportService';
 
 export type ShareExportKind = 'result' | 'evidence' | 'fix_prompt';
@@ -79,16 +83,24 @@ export function extractCodebasePointersFromEvidence(evidence: EvidenceReference[
   };
 
   const jsStackRe = /\bat\s+([^\r\n()]+?)\s+\(([^()\r\n]+:\d+(?::\d+)?)\)/g;
+  const csharpStackRe = /\bat\s+([^\r\n]+?)\s+in\s+([^\r\n]+?:line\s+\d+)/g;
   const pyStackRe = /File\s+"([^"\r\n]+)",\s+line\s+(\d+)(?:,\s+in\s+([\w.<>]+))?/g;
   const jvmStackRe = /\bat\s+([\w.$<>]+)\(([\w.-]+\.(?:kt|java|scala|groovy):\d+)\)/g;
-  const fileLineRe = /\b((?:[\w.-]+\/)+[\w.-]+\.(?:ts|tsx|js|jsx|mjs|py|kt|java|go|rs|rb|php|cs):\d+(?::\d+)?)/g;
+  const fileLineRe = /\b((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|jsx|mjs|py|kt|java|go|rs|rb|php|cs):\d+(?::\d+)?)/g;
   const bracketServiceRe = /\[([A-Za-z0-9_.:-]{3,40})\]/g;
+  const logcatTagRe = /^\s*\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3,6}\s+\d+\s+\d+\s+[FEWIDV]\s+([A-Za-z0-9_.$[\]-]{2,48})\s*:/gm;
 
   for (const ev of evidence) {
     if (ev.verificationStatus === 'invalid') continue;
     const text = ev.excerpt;
 
     let m: RegExpExecArray | null;
+    csharpStackRe.lastIndex = 0;
+    while ((m = csharpStackRe.exec(text)) !== null) {
+      pushUnique(`\`${m[2].trim()}\` in \`${m[1].trim()}\` (from ${ev.id})`);
+      if (pointers.length >= 10) return pointers;
+    }
+
     jsStackRe.lastIndex = 0;
     while ((m = jsStackRe.exec(text)) !== null) {
       pushUnique(`\`${m[2]}\` in \`${m[1].trim()}\` (from ${ev.id})`);
@@ -120,6 +132,12 @@ export function extractCodebasePointersFromEvidence(evidence: EvidenceReference[
       if (!/^REDACTED_/i.test(tag) && !/^(INFO|WARN|ERROR|FATAL|DEBUG|TRACE)$/i.test(tag)) {
         pushUnique(`Component / service \`[${tag}]\` (logged in ${ev.id})`);
       }
+      if (pointers.length >= 10) return pointers;
+    }
+
+    logcatTagRe.lastIndex = 0;
+    while ((m = logcatTagRe.exec(text)) !== null) {
+      pushUnique(`Android Logcat tag \`${m[1]}\` (logged in ${ev.id})`);
       if (pointers.length >= 10) return pointers;
     }
   }
@@ -455,6 +473,11 @@ export function prepareAiFixPromptShare(params: {
     ...(userQuestion?.trim()
       ? [`- **Developer Context / Question:** ${userQuestion.trim()}`]
       : []),
+    ...(investigation.comparison
+      ? [
+          `- **Baseline Log Diff (\`${sanitizeSourceName(investigation.comparison.baselineSourceName)}\`):** ${investigation.comparison.summaryText}`,
+        ]
+      : []),
     '',
     '### Technical Summary',
     investigation.summary,
@@ -521,6 +544,20 @@ export function prepareAiFixPromptShare(params: {
           ...investigation.caveats.map((c) => `- Caveat: ${c}`),
         ]
       : []),
+    ...(() => {
+      const activeFindings = secretFindings.filter((f) => !f.isFalsePositive);
+      const leakGuide = buildLeakPreventionGuidance(activeFindings);
+      if (leakGuide.length === 0) return [];
+      return [
+        '',
+        '## Secret-Leak Prevention (Fix the Logger Leak Alongside the Crash)',
+        'logan intercepted sensitive values in the raw log before sharing. While fixing the failure above, also harden logging in the affected code path so secrets are never emitted to stdout/log sinks again:',
+        ...leakGuide.map(
+          (g) =>
+            `- **${g.category} — ${g.title}:** ${g.recommendation}\n  \`\`\`ts\n  ${g.codeHint.replace(/\n/g, '\n  ')}\n  \`\`\``
+        ),
+      ];
+    })(),
     '',
     '## Your Task',
     '1. Search and read the relevant files in this repository corresponding to the entry points and observed facts above.',

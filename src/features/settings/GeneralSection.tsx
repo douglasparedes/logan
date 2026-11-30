@@ -41,7 +41,7 @@ export function GeneralSection({ settings, onUpdateSettings }: GeneralSectionPro
             </div>
           </div>
           <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums shrink-0">
-            v1.1.0
+            v1.1.1
           </span>
         </div>
       </div>

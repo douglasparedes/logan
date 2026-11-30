@@ -276,3 +276,35 @@ test('InvestigatorToolRuntime blocks unknown tools, filesystem path traversal, s
   assert.equal(overCap.ok, false);
   assert.ok(String(overCap.responsePayload.error).includes('Maximum investigation steps'));
 });
+
+test('parses Android adb logcat headers and Go, Rust, and C#/.NET stack traces accurately', () => {
+  const multiLangLog = [
+    '04-12 14:22:01.123  1042  1089 E AndroidRuntime: FATAL EXCEPTION: main',
+    'System.InvalidOperationException: Checkout state invalid',
+    '   at Contoso.Checkout.OrderService.Submit(Order req) in /srv/src/OrderService.cs:line 77',
+    'thread \'tokio-runtime-worker\' panicked at \'index out of bounds\': RustPanicError',
+    '   at src/engine/worker.rs:42:9',
+    'panic: runtime error: nil pointer dereference (GoPanicError)',
+    'goroutine 18 [running]:',
+    '  /app/cmd/api/handler.go:84 +0x1b4',
+  ].join('\n');
+
+  const workspace = buildEvidenceWorkspace({
+    sourceId: 'src_multilang',
+    sourceName: 'multilang.log',
+    sanitizedLog: multiLangLog,
+  });
+
+  const source = workspace.sources.get('src_multilang')!;
+  assert.equal(source.lines[0].level, 'FATAL');
+  assert.equal(source.lines[0].component, 'AndroidRuntime');
+  assert.equal(source.lines[0].metadata?.processId, '1042');
+  assert.equal(source.lines[0].metadata?.threadId, '1089');
+
+  const allFrameFiles = workspace.stackTraces
+    .flatMap((st) => st.frames)
+    .map((f) => `${f.fileName}:${f.fileLineNumber}`);
+  assert.ok(allFrameFiles.includes('OrderService.cs:77'));
+  assert.ok(allFrameFiles.includes('worker.rs:42'));
+  assert.ok(allFrameFiles.includes('handler.go:84'));
+});

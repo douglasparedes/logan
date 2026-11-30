@@ -1,5 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { InvestigationTraceStep } from '../core/domain/investigationTypes';
+import type {
+  InvestigationResult,
+  InvestigationTraceStep,
+} from '../core/domain/investigationTypes';
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_REMOTE_AI_CONFIG,
@@ -40,6 +43,7 @@ import {
   pullSafePreferencesFromFirestore,
   pullSanitizedAnalysesFromFirestore,
   setExternalRemoteAiConfig,
+  setNativeFirebaseOptionsFallback,
   signInAnonymouslyToFirebase,
   signInWithGoogleToFirebase,
   signOutFromFirebase,
@@ -50,13 +54,17 @@ import {
 import type { LocalModelDownloadProgress } from '../platform/native-ai/nativeContract';
 import {
   buildCloudSafeLog,
+  detectSensitiveData,
   runLocalScanJob,
   summarizeSecurityFindings,
   type ScanStageId,
 } from '../processing';
+import { SAMPLE_LOG_FIXTURES } from '../data/sampleLogs';
 import { getAnalysisRepository } from '../storage/repositories';
+import { consumeTopModalClose } from '../utils/modalStack';
 import type { AppRoute } from './routes';
 import { AppShell } from '../components/layout/AppShell';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { LoadingState } from '../components/feedback/LoadingState';
 import { ToastBanner, type ToastMessage } from '../components/feedback/Toast';
 import { OnboardingScreen } from '../features/onboarding/OnboardingScreen';
@@ -107,6 +115,20 @@ const INITIAL_FIREBASE_STATUS: FirebaseEcosystemStatus = {
   firestoreAvailable: false,
 };
 
+const VALID_HASH_ROUTES = new Set<AppRoute>([
+  'onboarding',
+  'dashboard',
+  'ai-setup',
+  'new-analysis',
+  'security-scan',
+  'redaction-review',
+  'diagnosis-config',
+  'analysis-progress',
+  'diagnosis-report',
+  'history',
+  'settings',
+]);
+
 export default function App() {
   const repo = useMemo(() => getAnalysisRepository(), []);
 
@@ -122,7 +144,10 @@ export default function App() {
   // Active analysis pipeline state
   const [rawLog, setRawLog] = useState('');
   const [sourceName, setSourceName] = useState('pasted-log.txt');
+  const [baselineRawLog, setBaselineRawLog] = useState('');
+  const [baselineSourceName, setBaselineSourceName] = useState('baseline-log.txt');
   const [userQuestion, setUserQuestion] = useState('');
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [scanStages, setScanStages] = useState<ScanStageState[]>(INITIAL_SCAN_STAGES);
   const [scanComplete, setScanComplete] = useState(false);
   const [preprocessing, setPreprocessing] = useState<LogPreprocessingMetadata | null>(null);
@@ -159,7 +184,24 @@ export default function App() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [route]);
+    if (!isReady) return;
+    const desiredHash = `#${route}`;
+    if (window.location.hash !== desiredHash) {
+      window.history.pushState(null, '', desiredHash);
+    }
+  }, [route, isReady]);
+
+  useEffect(() => {
+    if (!isReady) return;
+    const onHashOrPop = () => {
+      const candidate = window.location.hash.replace(/^#/, '') as AppRoute;
+      if (VALID_HASH_ROUTES.has(candidate)) {
+        setRoute((prev) => (prev === candidate ? prev : candidate));
+      }
+    };
+    window.addEventListener('popstate', onHashOrPop);
+    return () => window.removeEventListener('popstate', onHashOrPop);
+  }, [isReady]);
 
   const showToast = useCallback((tone: ToastMessage['tone'], message: string) => {
     const id = String(Date.now());
@@ -193,9 +235,12 @@ export default function App() {
     return () => mq.removeEventListener('change', applyTheme);
   }, [settings.theme]);
 
-  // Native Android hardware back button / gesture navigation
+  // Native Android hardware back button / gesture navigation (dismisses open modals/drawers first)
   useEffect(() => {
     const handleBack = (): boolean => {
+      if (consumeTopModalClose()) {
+        return true;
+      }
       switch (route) {
         case 'analysis-progress':
           abortControllerRef.current?.abort();
@@ -231,6 +276,11 @@ export default function App() {
         .__loganHandleAndroidBack;
     };
   }, [route, reportOrigin]);
+
+  // Reset scroll position when switching primary screens
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+  }, [route]);
 
   const refreshData = useCallback(async () => {
     const [list, stats] = await Promise.all([
@@ -270,11 +320,23 @@ export default function App() {
         await repo.saveSettings(loadedSettings);
       }
 
-      const fbApp = await configureFirebaseRuntime({
+      let fbApp = await configureFirebaseRuntime({
         firebaseWebConfigJson: loadedSettings.firebaseWebConfigJson,
         appCheckSiteKey: loadedSettings.appCheckSiteKey,
         appCheckDebugToken: loadedSettings.appCheckDebugToken,
       });
+
+      if (!fbApp) {
+        const nativeFbCfg = await loganAI.getNativeFirebaseConfig();
+        if (nativeFbCfg) {
+          setNativeFirebaseOptionsFallback(nativeFbCfg);
+          fbApp = await configureFirebaseRuntime({
+            firebaseWebConfigJson: loadedSettings.firebaseWebConfigJson,
+            appCheckSiteKey: loadedSettings.appCheckSiteKey,
+            appCheckDebugToken: loadedSettings.appCheckDebugToken,
+          });
+        }
+      }
 
       if (fbApp) {
         if (loadedSettings.cloudSyncEnabled) {
@@ -286,10 +348,11 @@ export default function App() {
         await repo.applyRetentionPolicy(loadedSettings.retentionDays);
       }
 
-      const [status, list, stats] = await Promise.all([
+      const [status, list, stats, sharedIntent] = await Promise.all([
         loganAI.getRuntimeStatus(),
         repo.listAnalyses({ sortOrder: 'newest' }),
         repo.getStorageStats(),
+        loganAI.consumeSharedLogIntent(),
       ]);
 
       if (fbApp || status.platform === 'android-capacitor') {
@@ -318,20 +381,53 @@ export default function App() {
       setAnalyses(list);
       setStorageStats(stats);
 
+      if (sharedIntent?.content) {
+        setRawLog(sharedIntent.content);
+        setSourceName(sharedIntent.sourceName || 'shared-log.txt');
+        setRoute('new-analysis');
+        setIsReady(true);
+        return;
+      }
+
       const params = new URLSearchParams(window.location.search);
       const autostart = params.get('autostart') === '1';
+      const initialHash = window.location.hash.replace(/^#/, '') as AppRoute;
       if (!loadedSettings.onboardingCompleted && !autostart) {
         setRoute('onboarding');
+      } else if (
+        VALID_HASH_ROUTES.has(initialHash) &&
+        initialHash !== 'onboarding' &&
+        (initialHash === 'dashboard' ||
+          initialHash === 'new-analysis' ||
+          initialHash === 'history' ||
+          initialHash === 'settings' ||
+          initialHash === 'ai-setup')
+      ) {
+        setRoute(initialHash);
       } else {
         setRoute('dashboard');
       }
       setIsReady(true);
     })();
 
+    const notifyShared = () => {
+      void loganAI.consumeSharedLogIntent().then((shared) => {
+        if (!mounted || !shared?.content) return;
+        setRawLog(shared.content);
+        setSourceName(shared.sourceName || 'shared-log.txt');
+        setRoute('new-analysis');
+        showToast('info', `Imported shared log (${shared.sourceName || 'shared-log.txt'}).`);
+      });
+    };
+    (window as unknown as { __loganNotifySharedIntent?: () => void }).__loganNotifySharedIntent =
+      notifyShared;
+
     return () => {
       mounted = false;
+      delete (window as unknown as { __loganNotifySharedIntent?: () => void })
+        .__loganNotifySharedIntent;
     };
-  }, [repo]);
+  }, [repo, showToast]);
 
   const handleCompleteOnboarding = async () => {
     const nextSettings = { ...settings, onboardingCompleted: true };
@@ -463,6 +559,8 @@ export default function App() {
   const startAnalysisFlow = () => {
     setRawLog('');
     setSourceName('pasted-log.txt');
+    setBaselineRawLog('');
+    setBaselineSourceName('baseline-log.txt');
     setUserQuestion('');
     setFindings([]);
     setRedactionResult(null);
@@ -481,13 +579,78 @@ export default function App() {
   };
 
   const handleStartNewAnalysis = () => {
+    if (activeResult && !activeSavedId) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
     startAnalysisFlow();
   };
 
-  const activeCloudSafeLog = useMemo(
-    () => (rawLog ? buildCloudSafeLog(rawLog, findings) : redactionResult?.sanitizedLog ?? ''),
-    [rawLog, findings, redactionResult]
-  );
+  const handleTryLiveDemo = async () => {
+    const demoFixture =
+      SAMPLE_LOG_FIXTURES.find((f) => f.id === 'adversarial-injection-trap') ??
+      SAMPLE_LOG_FIXTURES[0];
+    const demoSource = `${demoFixture.id}.log`;
+
+    setRawLog(demoFixture.content);
+    setSourceName(demoSource);
+    setBaselineRawLog(demoFixture.baselineContent ?? '');
+    setBaselineSourceName(demoFixture.baselineSourceName ?? 'baseline-log.txt');
+    setUserQuestion('');
+    setAnalysisError(null);
+    setConfirmedSource(null);
+    setConfirmedLocalEngine(undefined);
+    setLiveTraceSteps([]);
+    setRoute('analysis-progress');
+
+    try {
+      const scanned = await runLocalScanJob(demoFixture.content, settings.customPatterns);
+      setPreprocessing(scanned.metadata);
+      setFindings(scanned.findings);
+      setRedactionResult(scanned.redaction);
+      setScanComplete(true);
+
+      const securitySummary = summarizeSecurityFindings(scanned.findings);
+      const cloudSafeLog = buildCloudSafeLog(demoFixture.content, scanned.findings);
+
+      const result = await loganAI.analyze({
+        sourceId: 'src_primary',
+        sourceName: demoSource,
+        sanitizedLog: scanned.redaction.sanitizedLog,
+        cloudSafeLog,
+        mode: InferenceMode.LOCAL_ONLY,
+        preprocessing: scanned.metadata,
+        securitySummary,
+        secretFindings: scanned.findings,
+        customPatterns: settings.customPatterns,
+        explicitCloudConsent: false,
+        onTraceStep: (step) => setLiveTraceSteps((prev) => [...prev, step]),
+      });
+
+      setConfirmedSource(result.inferenceSource);
+      setConfirmedLocalEngine(result.localEngine);
+      setActiveResult(result);
+      setActiveSavedId(null);
+      setSavedRedactions([]);
+      setActiveCreatedAt(new Date().toISOString());
+      setReportOrigin('analysis');
+      setRoute('diagnosis-report');
+      showToast(
+        'success',
+        `Live demo: intercepted & masked ${scanned.findings.length} secret(s) locally and neutralized untrusted log injection.`
+      );
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Demo run failed.');
+      setRoute('dashboard');
+    }
+  };
+
+  const activeCloudSafeLog = useMemo(() => {
+    if (activeSavedId && findings.length === 0) {
+      return redactionResult?.sanitizedLog ?? '';
+    }
+    return rawLog ? buildCloudSafeLog(rawLog, findings) : redactionResult?.sanitizedLog ?? '';
+  }, [activeSavedId, rawLog, findings, redactionResult]);
 
   const handleRunScan = async () => {
     if (!rawLog.trim()) return;
@@ -540,7 +703,13 @@ export default function App() {
   const executeAnalysis = async (modeOverride?: InferenceMode) => {
     if (!redactionResult || !preprocessing) return;
 
-    const modeToUse = modeOverride ?? selectedMode;
+    const rawMode = modeOverride ?? selectedMode;
+    // Preserve genuine Firebase AI Logic PREFER_ON_DEVICE when Firebase Hybrid is configured;
+    // normalize to multi-step CLOUD_ONLY only when running solely via standalone Gemini API key.
+    const modeToUse =
+      rawMode === InferenceMode.HYBRID_ALLOWED && !runtimeStatus?.hybridAvailable
+        ? InferenceMode.CLOUD_ONLY
+        : rawMode;
     setAnalysisError(null);
     setConfirmedSource(null);
     setConfirmedLocalEngine(undefined);
@@ -554,12 +723,24 @@ export default function App() {
     try {
       const securitySummary = summarizeSecurityFindings(findings);
       const cloudSafeLog = buildCloudSafeLog(rawLog, findings);
+      let comparisonLog:
+        | { sourceId: string; sourceName: string; cloudSafeLog: string }
+        | undefined;
+      if (baselineRawLog.trim()) {
+        const baseFindings = detectSensitiveData(baselineRawLog, settings.customPatterns);
+        comparisonLog = {
+          sourceId: 'src_baseline',
+          sourceName: baselineSourceName || 'baseline-log.txt',
+          cloudSafeLog: buildCloudSafeLog(baselineRawLog, baseFindings),
+        };
+      }
 
       const result = await loganAI.analyze({
         sourceId: 'src_primary',
         sourceName,
         sanitizedLog: redactionResult.sanitizedLog,
         cloudSafeLog,
+        comparisonLog,
         mode: modeToUse,
         userQuestion,
         preprocessing,
@@ -642,8 +823,10 @@ export default function App() {
 
     setRawLog(hydrated.resolved.originalLog || hydrated.resolved.sanitizedLog);
     setSourceName(hydrated.resolved.sourceName || 'pasted-log.txt');
+    setBaselineRawLog('');
+    setBaselineSourceName('baseline-log.txt');
     setUserQuestion(hydrated.resolved.userQuestion || '');
-    setFindings([]);
+    setFindings(hydrated.reconstructedFindings);
     setRedactionResult(hydrated.redactionResult);
     setSavedRedactions(hydrated.redactions);
     setLiveTraceSteps(hydrated.result.investigation?.trace ?? []);
@@ -668,14 +851,24 @@ export default function App() {
     showToast('info', 'Analysis deleted.');
   };
 
+  const getSafeExportLog = (): string => {
+    if (!redactionResult) return '';
+    if (activeSavedId) {
+      return redactionResult.sanitizedLog;
+    }
+    return buildCloudSafeLog(rawLog, findings) || redactionResult.sanitizedLog;
+  };
+
   const handleCopyDiagnosis = async () => {
     if (!activeResult || !redactionResult) return;
-    const safeExportLog = buildCloudSafeLog(rawLog, findings) || redactionResult.sanitizedLog;
+    const safeExportLog = getSafeExportLog();
     const md = formatDiagnosisAsMarkdown({
       title: activeResult.diagnosis.title,
       sanitizedLog: safeExportLog,
       result: activeResult,
       createdAt: activeCreatedAt,
+      secretFindings: findings,
+      customPatterns: settings.customPatterns,
     });
     try {
       await navigator.clipboard.writeText(md);
@@ -687,12 +880,14 @@ export default function App() {
 
   const handleExportReportJson = () => {
     if (!activeResult || !redactionResult) return;
-    const safeExportLog = buildCloudSafeLog(rawLog, findings) || redactionResult.sanitizedLog;
+    const safeExportLog = getSafeExportLog();
     const payload = buildSanitizedExportPayload({
       title: activeResult.diagnosis.title,
       sanitizedLog: safeExportLog,
       result: activeResult,
       createdAt: activeCreatedAt,
+      secretFindings: findings,
+      customPatterns: settings.customPatterns,
     });
     triggerFileDownload(`logan-diagnosis-${Date.now()}.json`, payload, 'application/json');
     showToast('success', 'Sanitized JSON report exported.');
@@ -700,15 +895,35 @@ export default function App() {
 
   const handleExportReportMarkdown = () => {
     if (!activeResult || !redactionResult) return;
-    const safeExportLog = buildCloudSafeLog(rawLog, findings) || redactionResult.sanitizedLog;
+    const safeExportLog = getSafeExportLog();
     const md = formatDiagnosisAsMarkdown({
       title: activeResult.diagnosis.title,
       sanitizedLog: safeExportLog,
       result: activeResult,
       createdAt: activeCreatedAt,
+      secretFindings: findings,
+      customPatterns: settings.customPatterns,
     });
     triggerFileDownload(`logan-diagnosis-${Date.now()}.md`, md, 'text/markdown');
     showToast('success', 'Sanitized Markdown report exported.');
+  };
+
+  const handleAskFollowUp = async (question: string, investigation: InvestigationResult) => {
+    const safeLog = getSafeExportLog();
+    const wasCloudRun = activeResult?.inferenceSource === 'IN_CLOUD' && explicitCloudConsent;
+    return loganAI.askFollowUpQuestion({
+      question,
+      sanitizedLog: redactionResult?.sanitizedLog ?? safeLog,
+      cloudSafeLog: safeLog,
+      sourceName,
+      investigation,
+      allowCloud: wasCloudRun,
+      explicitCloudConsent: wasCloudRun,
+      preferredModelId: selectedCloudModel || settings.preferredCloudModel,
+      geminiApiKey: settings.geminiApiKey,
+      secretFindings: findings,
+      customPatterns: settings.customPatterns,
+    });
   };
 
   const handlePrepareOnDeviceModel = async () => {
@@ -802,7 +1017,7 @@ export default function App() {
   };
 
   const handleExportAllData = () => {
-    const payload = buildAllSanitizedHistoryExport(analyses);
+    const payload = buildAllSanitizedHistoryExport(analyses, settings.customPatterns);
     triggerFileDownload(`logan-sanitized-history-${Date.now()}.json`, payload, 'application/json');
     showToast('success', 'All sanitized history exported.');
   };
@@ -936,6 +1151,10 @@ export default function App() {
               runtimeStatus={runtimeStatus}
               aiReady={isAiConfigured(settings, runtimeStatus)}
               recentAnalyses={analyses}
+              hasActiveUnsavedReport={Boolean(activeResult && !activeSavedId)}
+              activeReportTitle={activeResult?.diagnosis.title}
+              onResumeActiveReport={() => setRoute('diagnosis-report')}
+              onTryLiveDemo={handleTryLiveDemo}
               onStartNewAnalysis={handleStartNewAnalysis}
               onOpenAiSetup={() => setRoute('ai-setup')}
               onOpenHistory={() => setRoute('history')}
@@ -971,9 +1190,13 @@ export default function App() {
               rawLog={rawLog}
               userQuestion={userQuestion}
               sourceName={sourceName}
+              baselineRawLog={baselineRawLog}
+              baselineSourceName={baselineSourceName}
               onChangeRawLog={setRawLog}
               onChangeQuestion={setUserQuestion}
               onChangeSourceName={setSourceName}
+              onChangeBaselineLog={setBaselineRawLog}
+              onChangeBaselineSourceName={setBaselineSourceName}
               onScan={handleRunScan}
             />
           )}
@@ -986,6 +1209,7 @@ export default function App() {
               findings={findings}
               onBackToLog={() => setRoute('new-analysis')}
               onProceedToReview={() => setRoute('redaction-review')}
+              onSkipToDiagnosis={() => setRoute('diagnosis-config')}
             />
           )}
 
@@ -1092,6 +1316,7 @@ export default function App() {
               onExportJson={handleExportReportJson}
               onExportMarkdown={handleExportReportMarkdown}
               onDelete={activeSavedId ? () => handleDeleteSavedAnalysis(activeSavedId) : undefined}
+              onAskFollowUp={handleAskFollowUp}
               onNotify={showToast}
             />
           )}
@@ -1144,6 +1369,20 @@ export default function App() {
           )}
         </Suspense>
       </AppShell>
+
+      <ConfirmDialog
+        open={confirmDiscardOpen}
+        title="Discard unsaved report?"
+        description="Your current diagnosis report has not been saved to local history yet. Start a new analysis anyway?"
+        confirmLabel="Discard & start new"
+        cancelLabel="Keep report"
+        destructive
+        onCancel={() => setConfirmDiscardOpen(false)}
+        onConfirm={() => {
+          setConfirmDiscardOpen(false);
+          startAnalysisFlow();
+        }}
+      />
 
       <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
     </>

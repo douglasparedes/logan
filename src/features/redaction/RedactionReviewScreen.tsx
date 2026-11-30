@@ -50,6 +50,7 @@ export function RedactionReviewScreen({
   const [draftPlaceholder, setDraftPlaceholder] = useState('');
   const [manualText, setManualText] = useState('');
   const [manualFeedback, setManualFeedback] = useState<string | null>(null);
+  const [selectedPreviewToken, setSelectedPreviewToken] = useState<string | null>(null);
 
   const activeTokens = useMemo(() => {
     const set = new Set<string>();
@@ -365,6 +366,19 @@ export function RedactionReviewScreen({
     </div>
   );
 
+  const handleMaskSelectedPreviewToken = () => {
+    if (!selectedPreviewToken) return;
+    const count = onAddManualRedaction(selectedPreviewToken);
+    if (count > 0) {
+      setManualFeedback(
+        `Masked ${count} occurrence${count === 1 ? '' : 's'} of selected text.`
+      );
+    } else {
+      setManualFeedback('Selected text is already masked or part of a placeholder.');
+    }
+    setSelectedPreviewToken(null);
+  };
+
   const previewContent = (
     <section aria-labelledby="sanitized-preview-heading" className="space-y-2.5">
       <SectionHeader
@@ -377,11 +391,37 @@ export function RedactionReviewScreen({
         }
       />
 
+      {selectedPreviewToken && (
+        <div className="surface-card px-3 py-2 flex flex-wrap items-center justify-between gap-2 border-[color-mix(in_srgb,var(--accent-primary)_40%,transparent)] bg-[var(--accent-soft)]">
+          <div className="text-xs text-[var(--text-primary)] min-w-0 truncate">
+            Selected: <code className="font-mono">{selectedPreviewToken}</code>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button size="sm" onClick={handleMaskSelectedPreviewToken}>
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Mask selected text</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSelectedPreviewToken(null)}
+            >
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      )}
+
       <LogViewer
         content={sanitizedLog}
         highlightTokens={activeTokens}
         restoredTokens={restoredTokens}
         maxHeightClass="max-h-[480px]"
+        onSelectText={(txt) => {
+          if (!txt.startsWith('[REDACTED_')) {
+            setSelectedPreviewToken(txt);
+          }
+        }}
       />
 
       <p className="text-xs text-[var(--text-muted)] leading-relaxed flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -392,6 +432,8 @@ export function RedactionReviewScreen({
         <span>
           <span className="logan-log-rs font-mono text-[11px]">Restored locally</span> stays visible to you only.
         </span>
+        <span aria-hidden="true">·</span>
+        <span>Highlight any word in the preview to mask it in one tap.</span>
       </p>
     </section>
   );
@@ -456,7 +498,7 @@ export function RedactionReviewScreen({
           value={mobileTab}
           onChange={setMobileTab}
           options={[
-            { value: 'findings', label: 'Findings & manual mask', count: findings.length },
+            { value: 'findings', label: 'Findings & mask', count: findings.length },
             { value: 'preview', label: 'Sanitized log', count: sanitizedLineCount },
           ]}
         />

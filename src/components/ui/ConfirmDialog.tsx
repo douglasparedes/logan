@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Trash2 } from 'lucide-react';
+import { registerModalCloseHandler, trapFocusInContainer } from '../../utils/modalStack';
 import { Button } from './Button';
 
 export interface ConfirmDialogProps {
@@ -23,7 +24,10 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   useEffect(() => {
     if (!open) return;
@@ -31,21 +35,29 @@ export function ConfirmDialog({
     const previouslyFocused = document.activeElement as HTMLElement | null;
     document.body.style.overflow = 'hidden';
 
+    const unregisterBack = registerModalCloseHandler(() => onCancelRef.current());
+
     const focusTimer = window.setTimeout(() => {
       cancelBtnRef.current?.focus();
     }, 0);
 
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCancelRef.current();
+        return;
+      }
+      trapFocusInContainer(e, dialogRef.current);
     };
     window.addEventListener('keydown', handleKey);
     return () => {
+      unregisterBack();
       window.clearTimeout(focusTimer);
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKey);
       previouslyFocused?.focus?.();
     };
-  }, [open, onCancel]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -60,7 +72,10 @@ export function ConfirmDialog({
         if (e.target === e.currentTarget) onCancel();
       }}
     >
-      <div className="w-full sm:max-w-md logan-sheet sm:rounded-[16px] sm:shadow-none bg-[var(--bg-surface)] border-t sm:border border-[var(--border-strong)] px-5 pt-3.5 pb-[calc(1.25rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] sm:p-5 space-y-5">
+      <div
+        ref={dialogRef}
+        className="w-full sm:max-w-md logan-sheet sm:rounded-[16px] sm:shadow-none bg-[var(--bg-surface)] border-t sm:border border-[var(--border-strong)] px-5 pt-3.5 pb-[calc(1.25rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] sm:p-5 space-y-5"
+      >
         <div
           aria-hidden="true"
           className="w-9 h-1 rounded-full bg-[var(--border-strong)] mx-auto sm:hidden"

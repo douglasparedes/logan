@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Bookmark, BookmarkCheck, Share2, Terminal } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Bookmark, BookmarkCheck, MessageSquare, Send, Share2, Terminal } from 'lucide-react';
 import { structuredDiagnosisToInvestigation } from '../../ai/schemas/investigationSchema';
 import type {
   EvidenceCategory,
@@ -23,7 +23,9 @@ import {
   type SharePreviewPayload,
 } from '../../core/services/shareService';
 import { SharePreviewModal } from '../../components/share/SharePreviewModal';
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { Input } from '../../components/ui/Input';
 import { KeyValueRow } from '../../components/ui/KeyValueRow';
 import { SectionHeader } from '../../components/ui/SectionHeader';
 import { formatInferenceSource } from '../../components/ui/SeverityLabel';
@@ -33,7 +35,7 @@ import { FindingsSection } from './report/FindingsSection';
 import { ReportActionsDrawer } from './report/ReportActionsDrawer';
 import { ReportHeader } from './report/ReportHeader';
 import { TraceAndVerificationSection } from './report/TraceAndVerificationSection';
-import { mapInvSeverityToBadge } from './report/reportHelpers';
+import { CitationChips, mapInvSeverityToBadge } from './report/reportHelpers';
 
 interface DiagnosisReportScreenProps {
   result: AnalysisResult;
@@ -52,7 +54,23 @@ interface DiagnosisReportScreenProps {
   onExportJson: () => void;
   onExportMarkdown: () => void;
   onDelete?: () => void;
+  onAskFollowUp?: (
+    question: string,
+    investigation: InvestigationResult
+  ) => Promise<{
+    answer: string;
+    citedEvidenceIds: string[];
+    source: 'cloud' | 'local';
+  }>;
   onNotify?: (tone: 'info' | 'success' | 'warning' | 'error', message: string) => void;
+}
+
+interface FollowUpTurn {
+  id: string;
+  question: string;
+  answer: string;
+  citedEvidenceIds: string[];
+  source: 'cloud' | 'local';
 }
 
 export function DiagnosisReportScreen({
@@ -72,12 +90,16 @@ export function DiagnosisReportScreen({
   onExportJson,
   onExportMarkdown,
   onDelete,
+  onAskFollowUp,
   onNotify,
 }: DiagnosisReportScreenProps) {
   const [actionsDrawerOpen, setActionsDrawerOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [traceExpanded, setTraceExpanded] = useState(false);
   const [verificationExpanded, setVerificationExpanded] = useState(false);
+  const [followUpInput, setFollowUpInput] = useState('');
+  const [isAskingFollowUp, setIsAskingFollowUp] = useState(false);
+  const [followUpTurns, setFollowUpTurns] = useState<FollowUpTurn[]>([]);
 
   // Evidence viewer controls: category filter, expand/collapse per card, highlight on citation jump, selection
   const [categoryFilter, setCategoryFilter] = useState<EvidenceCategory | 'all'>('all');
@@ -146,6 +168,47 @@ export function DiagnosisReportScreen({
     if (categoryFilter === 'all') return investigation.evidence;
     return investigation.evidence.filter((ev) => ev.category === categoryFilter);
   }, [investigation.evidence, categoryFilter]);
+
+  // Collapse secondary evidence cards (index >= 2) by default on mobile/tablet so Recommended Actions stay reachable
+  useEffect(() => {
+    setFollowUpTurns([]);
+    if (
+      typeof window !== 'undefined' &&
+      window.innerWidth < 1280 &&
+      investigation.evidence.length > 2
+    ) {
+      setCollapsedEvidenceIds(new Set(investigation.evidence.slice(2).map((e) => e.id)));
+    } else {
+      setCollapsedEvidenceIds(new Set());
+    }
+  }, [investigation.id, investigation.evidence]);
+
+  const handleSubmitFollowUp = async (questionOverride?: string) => {
+    if (!onAskFollowUp || isAskingFollowUp) return;
+    const q = (questionOverride ?? followUpInput).trim();
+    if (!q) return;
+    setIsAskingFollowUp(true);
+    try {
+      const res = await onAskFollowUp(q, investigation);
+      setFollowUpTurns((prev) => [
+        ...prev,
+        {
+          id: `fu_${Date.now()}`,
+          question: q,
+          answer: res.answer,
+          citedEvidenceIds: res.citedEvidenceIds,
+          source: res.source,
+        },
+      ]);
+      if (!questionOverride) {
+        setFollowUpInput('');
+      }
+    } catch (err) {
+      onNotify?.('error', err instanceof Error ? err.message : 'Follow-up query failed.');
+    } finally {
+      setIsAskingFollowUp(false);
+    }
+  };
 
   const totalRedacted = diagnosis.securityFindings.reduce((acc, s) => acc + s.redactedCount, 0);
   const totalDetected = diagnosis.securityFindings.reduce((acc, s) => acc + s.count, 0);
@@ -408,6 +471,105 @@ export function DiagnosisReportScreen({
             onQuickCopyFixPrompt={handleQuickCopyFixPrompt}
             onOpenFixPrompt={() => setShareModalMode({ kind: 'fix_prompt' })}
           />
+
+          {/* Grounded Post-Report Follow-Up Q&A */}
+          {onAskFollowUp && (
+            <section aria-labelledby="followup-qa-heading" className="space-y-3">
+              <SectionHeader
+                id="followup-qa-heading"
+                title="Ask a follow-up question"
+                subtitle="Grounded strictly in sanitized log lines and verified report citations"
+              />
+              <div className="surface-card p-4 space-y-3.5">
+                {followUpTurns.length === 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      'Which error or timeout appeared first?',
+                      'Are any request IDs or retry counts recorded?',
+                      'What context is still missing from this log?',
+                    ].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        disabled={isAskingFollowUp}
+                        onClick={() => void handleSubmitFollowUp(preset)}
+                        className="min-h-[36px] max-md:min-h-[44px] px-2.5 py-1 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-well)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] active:bg-[var(--bg-elevated)] logan-focus-ring cursor-pointer transition-colors"
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {followUpTurns.length > 0 && (
+                  <div className="space-y-3">
+                    {followUpTurns.map((turn) => (
+                      <div
+                        key={turn.id}
+                        className="surface-well p-3.5 space-y-2 text-xs sm:text-[13px]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                            <MessageSquare
+                              className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>{turn.question}</span>
+                          </span>
+                          <Badge tone={turn.source === 'cloud' ? 'info' : 'accent'} mono>
+                            {turn.source === 'cloud' ? 'cloud' : 'local'}
+                          </Badge>
+                        </div>
+                        <p className="text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
+                          {turn.answer}
+                        </p>
+                        {turn.citedEvidenceIds.length > 0 && (
+                          <div className="pt-0.5">
+                            <CitationChips
+                              ids={turn.citedEvidenceIds}
+                              evidenceById={evidenceById}
+                              onJumpToEvidence={jumpToEvidence}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <label htmlFor="report-followup-input" className="sr-only">
+                    Ask a follow-up question about this sanitized log
+                  </label>
+                  <Input
+                    id="report-followup-input"
+                    type="text"
+                    enterKeyHint="send"
+                    value={followUpInput}
+                    disabled={isAskingFollowUp}
+                    onChange={(e) => setFollowUpInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        void handleSubmitFollowUp();
+                      }
+                    }}
+                    placeholder="Ask about specific lines, timestamps, request IDs, or hypotheses..."
+                    className="flex-1"
+                  />
+                  <Button
+                    size="md"
+                    disabled={!followUpInput.trim() || isAskingFollowUp}
+                    loading={isAskingFollowUp}
+                    onClick={() => void handleSubmitFollowUp()}
+                    className="sm:w-auto"
+                  >
+                    {!isAskingFollowUp && <Send className="w-3.5 h-3.5" aria-hidden="true" />}
+                    <span>{isAskingFollowUp ? 'Checking...' : 'Ask'}</span>
+                  </Button>
+                </div>
+              </div>
+            </section>
+          )}
 
           <TraceAndVerificationSection
             result={result}

@@ -39,6 +39,13 @@ export function runDeterministicLocalInvestigation(
     sourceId: request.sourceId || 'src_primary',
     sourceName: request.sourceName || 'pasted-log.txt',
     sanitizedLog: request.sanitizedLog,
+    comparison: request.comparisonLog
+      ? {
+          sourceId: request.comparisonLog.sourceId,
+          sourceName: request.comparisonLog.sourceName,
+          sanitizedLog: request.comparisonLog.cloudSafeLog,
+        }
+      : undefined,
   });
 
   const primary = workspace.sources.get(workspace.primarySourceId)!;
@@ -126,7 +133,7 @@ export function runDeterministicLocalInvestigation(
   );
 
   const elapsedMs = Math.max(1, Math.round(performance.now() - started));
-  const result = structuredDiagnosisToInvestigation({
+  const baseResult = structuredDiagnosisToInvestigation({
     createdAt: requestedAt,
     requestedAt,
     diagnosis,
@@ -144,6 +151,9 @@ export function runDeterministicLocalInvestigation(
     secretFindings: request.secretFindings,
     customPatterns: request.customPatterns,
   });
+  const result = workspace.comparison
+    ? { ...baseResult, comparison: workspace.comparison }
+    : baseResult;
 
   return {
     provider: 'logan-deterministic',
@@ -176,6 +186,13 @@ export function buildVerifiedLocalModelInvestigation(params: {
     sourceId: request.sourceId || 'src_primary',
     sourceName: request.sourceName || 'pasted-log.txt',
     sanitizedLog: request.sanitizedLog,
+    comparison: request.comparisonLog
+      ? {
+          sourceId: request.comparisonLog.sourceId,
+          sourceName: request.comparisonLog.sourceName,
+          sanitizedLog: request.comparisonLog.cloudSafeLog,
+        }
+      : undefined,
   });
   const bundle = buildLocalEvidenceBundle(workspace, request.maxLocalChars ?? 2600);
 
@@ -197,7 +214,7 @@ export function buildVerifiedLocalModelInvestigation(params: {
     caveats.push(bundle.omittedMaterialNote);
   }
 
-  return verifyInvestigationResult({
+  const verified = verifyInvestigationResult({
     draft: {
       schemaVersion: INVESTIGATION_SCHEMA_VERSION,
       id: `inv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -247,6 +264,8 @@ export function buildVerifiedLocalModelInvestigation(params: {
     secretFindings: request.secretFindings,
     customPatterns: request.customPatterns,
   });
+
+  return workspace.comparison ? { ...verified, comparison: workspace.comparison } : verified;
 }
 
 /**
@@ -272,6 +291,13 @@ export async function executeLocalInvestigation(
     sourceId: request.sourceId || 'src_primary',
     sourceName: request.sourceName || 'pasted-log.txt',
     sanitizedLog: request.sanitizedLog,
+    comparison: request.comparisonLog
+      ? {
+          sourceId: request.comparisonLog.sourceId,
+          sourceName: request.comparisonLog.sourceName,
+          sanitizedLog: request.comparisonLog.cloudSafeLog,
+        }
+      : undefined,
   });
   const bundle = buildLocalEvidenceBundle(workspace, request.maxLocalChars ?? 2600);
 
@@ -347,7 +373,7 @@ export async function executeLocalInvestigation(
   }
 
   const elapsedMs = Math.max(1, Math.round(performance.now() - started));
-  const verified =
+  const baseVerified =
     legacyResult.investigation ??
     structuredDiagnosisToInvestigation({
       createdAt: requestedAt,
@@ -366,6 +392,15 @@ export async function executeLocalInvestigation(
       secretFindings: request.secretFindings,
       customPatterns: request.customPatterns,
     });
+
+  const verified = workspace.comparison
+    ? { ...baseVerified, comparison: workspace.comparison }
+    : baseVerified;
+
+  const finishStep = verified.trace[verified.trace.length - 1];
+  if (finishStep && finishStep.stepNumber > 0) {
+    request.onProgressStep?.(finishStep);
+  }
 
   return {
     provider: verified.inference.provider,

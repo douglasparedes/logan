@@ -33,6 +33,7 @@ const OCCURRENCE_COUNT_CLAIM_REGEX =
   /\b(?:occurred|repeated|appeared)\s+(\d{1,5})\s+times\b/gi;
 const UNTESTED_FIX_CLAIM_REGEX =
   /\b(?:already tested|already verified|fix has been applied|executed command|ran script)\b/i;
+const BACKTICK_IDENTIFIER_REGEX = /`([A-Za-z0-9_./:-]{4,80})`/g;
 
 function extractParsedTimestampMs(text: string): number[] {
   const timestamps: number[] = [];
@@ -560,6 +561,23 @@ export function verifyInvestigationResult(
         if (citedText.length > 0 && !citedText.includes(knownReqId)) {
           recordMismatch(
             `Request ID "${knownReqId}" was not present in the cited evidence lines.`
+          );
+        }
+      }
+    }
+
+    // 8. Backticked code/symbol identifiers asserted in observed_fact prose
+    if (isFact && citedLower.length > 0) {
+      for (const m of claim.text.matchAll(BACKTICK_IDENTIFIER_REGEX)) {
+        const ident = m[1].trim();
+        if (!ident || /^ev_\d{3}$/i.test(ident) || /^L\d+/i.test(ident) || /^REDACTED/i.test(ident)) {
+          continue;
+        }
+        checkedMechanicalTokens += 1;
+        const identLower = ident.toLowerCase();
+        if (!citedLower.includes(identLower) && !fullSanitizedLower.includes(identLower)) {
+          recordMismatch(
+            `Backticked identifier \`${ident}\` was not found in the cited log lines.`
           );
         }
       }

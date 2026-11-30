@@ -110,8 +110,13 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     overscroll-behavior-y: contain;
+    overflow-x: clip;
     scroll-padding-top: calc(5rem + max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)));
     caret-color: var(--accent-primary);
+  }
+
+  body {
+    overflow-x: clip;
   }
 
   ::selection {
@@ -374,6 +379,15 @@
     box-shadow: 0 0 10px var(--ring-accent);
   }
 
+  .logan-pbar-indet {
+    height: 100%;
+    width: 38%;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, var(--accent-primary), var(--accent-hover));
+    box-shadow: 0 0 10px var(--ring-accent);
+    animation: logan-indet 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
   /* Status dot glow when ready */
   .logan-dot-ok {
     background-color: var(--status-ok);
@@ -409,9 +423,24 @@
   background: rgba(133, 142, 153, 0.48);
 }
 
+@keyframes logan-indet {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(280%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .logan-wordmark-cursor {
     animation: none !important;
+  }
+
+  .logan-pbar-indet {
+    animation: none !important;
+    width: 60% !important;
+    transform: none !important;
   }
 
   *, *::before, *::after {

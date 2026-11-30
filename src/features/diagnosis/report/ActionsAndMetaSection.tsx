@@ -1,9 +1,11 @@
-import { CheckCircle2, Copy, Share2, Shield, Terminal } from 'lucide-react';
+import { useMemo } from 'react';
+import { CheckCircle2, Copy, Lock, Share2, Shield, Terminal } from 'lucide-react';
 import type {
   EvidenceReference,
   InvestigationResult,
 } from '../../../core/domain/investigationTypes';
 import type { SecurityFindingSummary } from '../../../core/domain/types';
+import { buildLeakPreventionGuidance } from '../../../processing';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { SectionHeader } from '../../../components/ui/SectionHeader';
@@ -30,6 +32,11 @@ export function ActionsAndMetaSection({
   onQuickCopyFixPrompt,
   onOpenFixPrompt,
 }: ActionsAndMetaSectionProps) {
+  const leakPreventionItems = useMemo(
+    () => buildLeakPreventionGuidance(securityFindings),
+    [securityFindings]
+  );
+
   return (
     <div className="space-y-7">
       {/* 6. Recommended Actions */}
@@ -136,6 +143,43 @@ export function ActionsAndMetaSection({
           </Button>
         </div>
       </section>
+
+      {/* 6c. Leak-Prevention Logger Remediation ("Fix the Leak, Not Just the Crash") */}
+      {leakPreventionItems.length > 0 && (
+        <section aria-labelledby="leak-prevention-heading" className="space-y-3">
+          <SectionHeader
+            id="leak-prevention-heading"
+            title="Prevent future secret leaks"
+            subtitle="Harden logging at the source so sensitive values never hit stdout or log sinks again"
+            right={
+              <Badge tone="warning">
+                <Lock className="w-3 h-3" aria-hidden="true" />
+                <span>Logger hardening</span>
+              </Badge>
+            }
+          />
+          <ul className="surface-list divide-y divide-[var(--border-subtle)]">
+            {leakPreventionItems.map((item) => (
+              <li key={item.category} className="p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
+                    {item.title}
+                  </span>
+                  <Badge tone="neutral" mono>
+                    {item.category}
+                  </Badge>
+                </div>
+                <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-relaxed">
+                  {item.recommendation}
+                </p>
+                <pre className="surface-well px-3 py-2 font-mono text-[11.5px] text-[var(--text-primary)] overflow-x-auto log-scroll">
+                  {item.codeHint}
+                </pre>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* 7. Missing Context, Caveats & Security Findings */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

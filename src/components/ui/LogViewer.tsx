@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { tokenizeEvidenceLine } from '../../processing/parser/evidenceHighlighter';
 import { parseLogContent } from '../../processing/parser/logParser';
 import type { LogLine } from '../../core/domain/types';
@@ -13,6 +13,7 @@ export interface LogViewerProps {
   maxInitialLines?: number;
   maxHeightClass?: string;
   wrapLines?: boolean;
+  onSelectText?: (selectedText: string) => void;
 }
 
 type SegmentKind = 'plain' | 'redacted' | 'restored' | 'error' | 'warn' | 'info' | 'debug' | 'timestamp';
@@ -143,15 +144,32 @@ export function LogViewer({
   maxInitialLines = 400,
   maxHeightClass = 'max-h-[420px]',
   wrapLines = false,
+  onSelectText,
 }: LogViewerProps) {
   const parsedLines = useMemo(() => parseLogContent(content).lines, [content]);
   const [visibleLimit, setVisibleLimit] = useState(maxInitialLines);
+
+  useEffect(() => {
+    setVisibleLimit(maxInitialLines);
+  }, [content, maxInitialLines]);
+
+  const handleCaptureSelection = () => {
+    if (!onSelectText || typeof window === 'undefined') return;
+    const rawSelection = window.getSelection?.()?.toString().trim() ?? '';
+    if (rawSelection.length >= 3 && rawSelection.length <= 180 && !rawSelection.includes('\n')) {
+      onSelectText(rawSelection);
+    }
+  };
 
   const visibleLines = parsedLines.slice(0, visibleLimit);
   const remainingCount = Math.max(0, parsedLines.length - visibleLines.length);
 
   return (
-    <div className="surface-well overflow-hidden">
+    <div
+      className="surface-well overflow-hidden"
+      onMouseUp={onSelectText ? handleCaptureSelection : undefined}
+      onTouchEnd={onSelectText ? handleCaptureSelection : undefined}
+    >
       <div className={`overflow-x-auto overflow-y-auto log-scroll ${maxHeightClass}`}>
         <table className="w-full border-collapse font-mono text-[12px] leading-[1.65]">
           <tbody>

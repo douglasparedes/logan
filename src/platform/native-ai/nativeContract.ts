@@ -46,6 +46,19 @@ export interface LoganAiNativePlugin {
   warmUp(): Promise<{ warmedUp: boolean; latencyMs: number; message: string }>;
   cancelAnalysis?(): Promise<void>;
   refreshRemoteConfig?(): Promise<RemoteAiConfig>;
+  getFirebaseConfig?(): Promise<{
+    config: {
+      apiKey: string;
+      projectId: string;
+      appId: string;
+      authDomain?: string;
+      storageBucket?: string;
+      messagingSenderId?: string;
+    } | null;
+  }>;
+  consumeSharedIntent?(): Promise<{
+    shared: { content: string; sourceName: string } | null;
+  }>;
   openAiCorePlayStore?(): Promise<void>;
   openExternalUrl?(payload: { url: string }): Promise<void>;
   setSystemBarsTheme?(payload: { dark: boolean }): Promise<void>;
@@ -56,6 +69,7 @@ export interface LoganAiNativePlugin {
     includedLineCount?: number;
     mode: AnalysisRequest['mode'];
     userQuestion?: string;
+    preferredModelId?: string;
     preprocessingSummary: {
       lineCount: number;
       errorLineCount: number;

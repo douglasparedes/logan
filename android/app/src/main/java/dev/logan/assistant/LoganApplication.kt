@@ -4,10 +4,6 @@ import android.app.Application
 import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.remoteconfig.ConfigUpdate
-import com.google.firebase.remoteconfig.ConfigUpdateListener
-import com.google.firebase.remoteconfig.FirebaseRemoteConfigException
 import com.google.firebase.remoteconfig.remoteConfig
 import com.google.firebase.remoteconfig.remoteConfigSettings
 
@@ -39,15 +35,18 @@ class LoganApplication : Application() {
             }
             if (FirebaseApp.getApps(this).isNotEmpty()) {
                 AppCheckInstaller.install(this)
-                initializeRemoteConfigAsync()
-                initializeAnonymousAuthAsync()
+                initializeRemoteConfigDefaultsOnly()
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Firebase / App Check initialization skipped: ${t.javaClass.simpleName}")
         }
     }
 
-    private fun initializeRemoteConfigAsync() {
+    /**
+     * Loads local XML defaults without triggering outbound network fetches or unconsented Auth sessions on cold boot.
+     * Remote Config fetches and Firebase Auth sign-in happen only when cloud features are explicitly used or refreshed.
+     */
+    private fun initializeRemoteConfigDefaultsOnly() {
         try {
             val rc = Firebase.remoteConfig
             val intervalSec = if (BuildConfig.DEBUG) 10L else 3600L
@@ -57,31 +56,8 @@ class LoganApplication : Application() {
                 }
             )
             rc.setDefaultsAsync(R.xml.remote_config_defaults)
-                .addOnCompleteListener {
-                    rc.fetchAndActivate()
-                }
-            rc.addOnConfigUpdateListener(object : ConfigUpdateListener {
-                override fun onUpdate(configUpdate: ConfigUpdate) {
-                    rc.activate()
-                }
-
-                override fun onError(error: FirebaseRemoteConfigException) {
-                    Log.d(TAG, "Remote Config real-time stream warning: ${error.code}")
-                }
-            })
         } catch (t: Throwable) {
-            Log.w(TAG, "Remote Config initialization skipped: ${t.javaClass.simpleName}")
-        }
-    }
-
-    private fun initializeAnonymousAuthAsync() {
-        try {
-            val auth = FirebaseAuth.getInstance()
-            if (auth.currentUser == null) {
-                auth.signInAnonymously()
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Anonymous Auth initialization skipped: ${t.javaClass.simpleName}")
+            Log.w(TAG, "Remote Config local defaults setup skipped: ${t.javaClass.simpleName}")
         }
     }
 

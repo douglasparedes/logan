@@ -174,6 +174,39 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
     }
   }
 
+  async getNativeFirebaseConfig(): Promise<{
+    apiKey: string;
+    projectId: string;
+    appId: string;
+    authDomain?: string;
+    storageBucket?: string;
+    messagingSenderId?: string;
+  } | null> {
+    const plugin = this.getNativePlugin();
+    if (!plugin?.getFirebaseConfig) {
+      return null;
+    }
+    try {
+      const res = await plugin.getFirebaseConfig();
+      return res.config ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async consumeSharedLogIntent(): Promise<{ content: string; sourceName: string } | null> {
+    const plugin = this.getNativePlugin();
+    if (!plugin?.consumeSharedIntent) {
+      return null;
+    }
+    try {
+      const res = await plugin.consumeSharedIntent();
+      return res.shared ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async downloadModel(onProgress?: (percent: number) => void): Promise<RuntimeStatus> {
     const plugin = this.getNativePlugin();
     if (!plugin) {
@@ -368,6 +401,7 @@ export class CapacitorNativeAdapter implements PlatformAdapter {
       includedLineCount: windowed.includedLineCount,
       mode: request.mode,
       userQuestion: request.userQuestion,
+      ...(request.preferredModelId ? { preferredModelId: request.preferredModelId } : {}),
       preprocessingSummary: {
         lineCount: request.preprocessing.lineCount,
         errorLineCount: request.preprocessing.errorLineCount,

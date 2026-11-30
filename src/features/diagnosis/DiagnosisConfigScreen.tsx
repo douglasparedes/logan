@@ -6,6 +6,7 @@ import {
   Cloud,
   Cpu,
   Download,
+  GitBranch,
   Lock,
   ShieldCheck,
   Sparkles,
@@ -79,8 +80,9 @@ export function DiagnosisConfigScreen({
   const [isPreparing, setIsPreparing] = useState(false);
 
   const isLocalOnly = selectedMode === InferenceMode.LOCAL_ONLY;
-  const isCloudMode =
-    selectedMode === InferenceMode.CLOUD_ONLY || selectedMode === InferenceMode.HYBRID_ALLOWED;
+  const isHybrid = selectedMode === InferenceMode.HYBRID_ALLOWED;
+  const isStrictCloud = selectedMode === InferenceMode.CLOUD_ONLY;
+  const isCloudMode = isStrictCloud || isHybrid;
 
   const nanoAvailable = runtimeStatus?.availability === RuntimeAvailabilityStatus.AVAILABLE;
   const nanoDownloadable =
@@ -98,7 +100,8 @@ export function DiagnosisConfigScreen({
     runtimeStatus?.remoteModelName ||
     DEFAULT_REMOTE_AI_CONFIG.cloudModelName;
 
-  const cloudBackendReady = Boolean(runtimeStatus?.hybridAvailable || hasGeminiApiKey);
+  const firebaseHybridConfigured = Boolean(runtimeStatus?.hybridAvailable);
+  const cloudBackendReady = Boolean(firebaseHybridConfigured || hasGeminiApiKey);
   const primaryDisabled =
     isCloudMode && (!cloudFallbackPermitted || !explicitCloudConsent || !cloudBackendReady);
 
@@ -130,8 +133,14 @@ export function DiagnosisConfigScreen({
       ? 'Gemma 3 1B · On-device'
       : 'Offline deterministic';
 
+  const hybridBadge = firebaseHybridConfigured
+    ? 'PREFER_ON_DEVICE · Hybrid'
+    : cloudBackendReady
+      ? `API Key · ${activeCloudModel}`
+      : 'Firebase AI Logic';
+
   const cloudBadge = cloudBackendReady
-    ? `${selectedMode === InferenceMode.HYBRID_ALLOWED ? 'HYBRID' : 'ONLY_IN_CLOUD'} · ${activeCloudModel}`
+    ? `ONLY_IN_CLOUD · ${activeCloudModel}`
     : 'AI setup required';
 
   const handlePrepareLocal = async () => {
@@ -203,14 +212,59 @@ export function DiagnosisConfigScreen({
           </div>
         </button>
 
-        {/* Mode B: Deep Cloud Investigation (covers CLOUD_ONLY and HYBRID_ALLOWED) */}
+        {/* Mode B: Firebase AI Logic Hybrid Inference (PREFER_ON_DEVICE) */}
         <button
           type="button"
           role="radio"
-          aria-checked={isCloudMode}
+          aria-checked={isHybrid}
+          onClick={() => onSelectMode(InferenceMode.HYBRID_ALLOWED)}
+          className={`w-full text-left p-4 rounded-[12px] border transition-colors cursor-pointer flex items-start gap-3.5 logan-focus-ring shadow-[inset_0_1px_0_var(--surface-highlight)] ${
+            isHybrid
+              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]/50 active:bg-[var(--bg-elevated)]'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+              isHybrid
+                ? 'border-[var(--accent-primary)]'
+                : 'border-[var(--border-strong)]'
+            }`}
+          >
+            {isHybrid && (
+              <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-primary)]" />
+            )}
+          </span>
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <GitBranch
+                  className="w-4 h-4 text-[var(--accent-primary)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
+                  Firebase AI Logic hybrid inference
+                </span>
+              </div>
+              <Badge tone={firebaseHybridConfigured ? 'accent' : 'neutral'} mono>
+                {hybridBadge}
+              </Badge>
+            </div>
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+              Uses Firebase AI Logic <span className="font-mono">PREFER_ON_DEVICE</span>: executes on-device Gemini Nano first when available, and seamlessly falls back to App Check–protected cloud Gemini on sanitized logs when local Nano is unavailable.
+            </p>
+          </div>
+        </button>
+
+        {/* Mode C: Deep Cloud Investigation (ONLY_IN_CLOUD) */}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={isStrictCloud}
           onClick={() => onSelectMode(InferenceMode.CLOUD_ONLY)}
           className={`w-full text-left p-4 rounded-[12px] border transition-colors cursor-pointer flex items-start gap-3.5 logan-focus-ring shadow-[inset_0_1px_0_var(--surface-highlight)] ${
-            isCloudMode
+            isStrictCloud
               ? 'border-[var(--status-info)] bg-[var(--status-info-soft)]'
               : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]/50 active:bg-[var(--bg-elevated)]'
           }`}
@@ -218,12 +272,12 @@ export function DiagnosisConfigScreen({
           <span
             aria-hidden="true"
             className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-              isCloudMode
+              isStrictCloud
                 ? 'border-[var(--status-info)]'
                 : 'border-[var(--border-strong)]'
             }`}
           >
-            {isCloudMode && (
+            {isStrictCloud && (
               <span className="w-2.5 h-2.5 rounded-full bg-[var(--status-info)]" />
             )}
           </span>
@@ -243,7 +297,7 @@ export function DiagnosisConfigScreen({
               </Badge>
             </div>
             <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-              Multi-step evidence investigator using controlled read-only tools (search, bounded line reads, stack trace &amp; correlation checks) on sanitized data only, verified by deterministic local code.
+              Multi-step evidence investigator (<span className="font-mono">ONLY_IN_CLOUD</span>) using controlled read-only tools (search, bounded line reads, stack trace &amp; correlation checks) on sanitized data only, verified by deterministic local code.
             </p>
           </div>
         </button>
@@ -530,9 +584,11 @@ export function DiagnosisConfigScreen({
               ? nanoAvailable || gemmaFallbackReady
                 ? 'Investigate privately on device'
                 : 'Run offline deterministic triage'
-              : isCarbonDeepModel(activeCloudModel)
-                ? 'Start deep Carbon investigation'
-                : 'Start cloud investigation'}
+              : isHybrid
+                ? 'Start Firebase hybrid inference'
+                : isCarbonDeepModel(activeCloudModel)
+                  ? 'Start deep Carbon investigation'
+                  : 'Start cloud investigation'}
           </span>
         </Button>
       </div>
@@ -550,9 +606,11 @@ export function DiagnosisConfigScreen({
                 ? nanoAvailable || gemmaFallbackReady
                   ? 'Investigate locally'
                   : 'Run offline triage'
-                : isCarbonDeepModel(activeCloudModel)
-                  ? 'Start Carbon investigation'
-                  : 'Start cloud investigation'}
+                : isHybrid
+                  ? 'Start hybrid inference'
+                  : isCarbonDeepModel(activeCloudModel)
+                    ? 'Start Carbon investigation'
+                    : 'Start cloud investigation'}
             </span>
           </Button>
         </div>

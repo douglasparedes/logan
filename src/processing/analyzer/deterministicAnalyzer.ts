@@ -263,6 +263,51 @@ function buildCategoryInsights(
         undetermined: false,
       };
 
+    case ErrorCategory.CONFIGURATION:
+      return {
+        summary:
+          'Application startup or request handling failed due to a missing environment variable, missing config file (ENOENT), or invalid configuration syntax.',
+        causes: [
+          {
+            title: 'Missing required environment variable or unmounted secret/config file',
+            explanation:
+              'The runtime expected a required configuration key or file path that was unset or inaccessible in the current environment.',
+            confidence: /missing env|environment variable|enoent/i.test(lower)
+              ? ConfidenceLevel.HIGH
+              : ConfidenceLevel.MEDIUM,
+            isHypothesis: true,
+          },
+          {
+            title: 'Malformed JSON/YAML configuration payload',
+            explanation:
+              'Configuration parsing threw a syntax or schema validation error before the service could initialize.',
+            confidence: /yaml|json parse|invalid configuration/i.test(lower)
+              ? ConfidenceLevel.HIGH
+              : ConfidenceLevel.LOW,
+            isHypothesis: true,
+          },
+        ],
+        steps: [
+          {
+            title: 'Verify required environment variables and mounted config paths',
+            explanation:
+              'Compare active environment keys (without printing secret values) against `.env.example` or deployment manifests.',
+            priority: StepPriority.IMMEDIATE,
+          },
+          {
+            title: 'Validate JSON/YAML configuration syntax locally',
+            explanation:
+              'Run schema validation at boot and fail fast with the non-sensitive key name when a required setting is absent.',
+            priority: StepPriority.HIGH,
+          },
+        ],
+        missingContext: [
+          'Non-sensitive list of defined environment variable keys or config mount paths',
+          'Recent deployment or config-map diff preceding the failure',
+        ],
+        undetermined: false,
+      };
+
     case ErrorCategory.HTTP_API:
       return {
         summary: `HTTP request handling failed with status ${metadata.httpStatusCodes.join(', ') || '4xx/5xx'}.`,

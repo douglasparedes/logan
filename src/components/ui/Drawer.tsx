@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { registerModalCloseHandler, trapFocusInContainer } from '../../utils/modalStack';
 
 export interface DrawerProps {
   open: boolean;
@@ -10,13 +11,18 @@ export interface DrawerProps {
 
 export function Drawer({ open, title, onClose, children }: DrawerProps) {
   const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
     const previousOverflow = document.body.style.overflow;
     const previouslyFocused = document.activeElement as HTMLElement | null;
     document.body.style.overflow = 'hidden';
+
+    const unregisterBack = registerModalCloseHandler(() => onCloseRef.current());
 
     const timer = window.setTimeout(() => {
       closeBtnRef.current?.focus();
@@ -25,18 +31,21 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
+        return;
       }
+      trapFocusInContainer(e, dialogRef.current);
     };
     window.addEventListener('keydown', handleKey);
 
     return () => {
+      unregisterBack();
       window.clearTimeout(timer);
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKey);
       previouslyFocused?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -50,7 +59,10 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full sm:max-w-lg logan-sheet sm:rounded-[16px] sm:shadow-none bg-[var(--bg-surface)] border-t sm:border border-[var(--border-strong)] px-4 pt-3 pb-[calc(1.25rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] sm:p-5 flex flex-col max-h-[85dvh]">
+      <div
+        ref={dialogRef}
+        className="w-full sm:max-w-lg logan-sheet sm:rounded-[16px] sm:shadow-none bg-[var(--bg-surface)] border-t sm:border border-[var(--border-strong)] px-4 pt-3 pb-[calc(1.25rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] sm:p-5 flex flex-col max-h-[85dvh]"
+      >
         <div
           aria-hidden="true"
           className="w-9 h-1 rounded-full bg-[var(--border-strong)] mx-auto mb-2.5 sm:hidden shrink-0"
@@ -69,7 +81,7 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
-        <div className="overflow-y-auto pt-3.5 min-h-0 log-scroll">{children}</div>
+        <div className="overflow-y-auto overflow-x-hidden pt-3.5 min-h-0 log-scroll">{children}</div>
       </div>
     </div>
   );

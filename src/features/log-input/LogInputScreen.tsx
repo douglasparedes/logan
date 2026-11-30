@@ -4,8 +4,11 @@ import {
   Shield,
   ClipboardPaste,
   FileText,
+  GitCompareArrows,
   List,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   X,
 } from 'lucide-react';
 import { SAMPLE_LOG_FIXTURES } from '../../data/sampleLogs';
@@ -17,13 +20,70 @@ import { Drawer } from '../../components/ui/Drawer';
 import { Input } from '../../components/ui/Input';
 import { Textarea } from '../../components/ui/Textarea';
 
+const MAX_INLINE_LOG_BYTES = 2 * 1024 * 1024;
+const MAX_EXTRACTABLE_LOG_BYTES = 32 * 1024 * 1024;
+const EXTRACTED_CHAR_BUDGET = 1_400_000;
+
+/**
+ * Extracts the highest-signal window (startup head + error/stack clusters + recent tail)
+ * when a developer imports a large (>2 MB) log file locally.
+ */
+function extractHighSignalLogWindow(raw: string): { extracted: string; keptLines: number; totalLines: number } {
+  const lines = raw.replace(/\r\n/g, '\n').split('\n');
+  const totalLines = lines.length;
+  const keepSet = new Set<number>();
+
+  // Keep first 120 startup lines
+  for (let i = 0; i < Math.min(120, totalLines); i += 1) keepSet.add(i);
+  // Keep last 300 recent lines
+  for (let i = Math.max(0, totalLines - 300); i < totalLines; i += 1) keepSet.add(i);
+
+  const errorMarker = /\b(FATAL|CRITICAL|ERROR|ERR|Exception|Error:|Traceback|panic:|Caused by:|OOMKilled|HTTP\/[\d.]+\s+5\d\d)\b/i;
+  for (let i = 0; i < totalLines; i += 1) {
+    if (errorMarker.test(lines[i])) {
+      for (let j = Math.max(0, i - 6); j <= Math.min(totalLines - 1, i + 18); j += 1) {
+        keepSet.add(j);
+      }
+    }
+  }
+
+  const sortedIndices = Array.from(keepSet).sort((a, b) => a - b);
+  const out: string[] = [];
+  let chars = 0;
+  let prevIdx = -1;
+
+  for (const idx of sortedIndices) {
+    if (prevIdx !== -1 && idx > prevIdx + 1) {
+      out.push(`... [logan omitted ${idx - prevIdx - 1} routine INFO/DEBUG lines from large file] ...`);
+    }
+    const line = lines[idx];
+    if (chars + line.length > EXTRACTED_CHAR_BUDGET) {
+      out.push('... [logan reached 1.4 MB local window budget] ...');
+      break;
+    }
+    out.push(line);
+    chars += line.length + 1;
+    prevIdx = idx;
+  }
+
+  return {
+    extracted: out.join('\n'),
+    keptLines: out.length,
+    totalLines,
+  };
+}
+
 interface LogInputScreenProps {
   rawLog: string;
   userQuestion: string;
   sourceName?: string;
+  baselineRawLog?: string;
+  baselineSourceName?: string;
   onChangeRawLog: (value: string) => void;
   onChangeQuestion: (value: string) => void;
   onChangeSourceName?: (value: string) => void;
+  onChangeBaselineLog?: (value: string) => void;
+  onChangeBaselineSourceName?: (value: string) => void;
   onScan: () => void;
 }
 
@@ -31,18 +91,25 @@ export function LogInputScreen({
   rawLog,
   userQuestion,
   sourceName,
+  baselineRawLog = '',
+  baselineSourceName = 'baseline-log.txt',
   onChangeRawLog,
   onChangeQuestion,
   onChangeSourceName,
+  onChangeBaselineLog,
+  onChangeBaselineSourceName,
   onScan,
 }: LogInputScreenProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const baselineFileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [encodingWarning, setEncodingWarning] = useState<string | null>(null);
   const [clipboardHint, setClipboardHint] = useState<string | null>(null);
   const [importedFilename, setImportedFilename] = useState<string | null>(null);
   const [showSamples, setShowSamples] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(Boolean(baselineRawLog.trim()));
 
   const trimmedLength = rawLog.trim().length;
   const lineCount = rawLog ? rawLog.replace(/\r\n/g, '\n').split('\n').length : 0;
@@ -74,12 +141,10 @@ export function LogInputScreen({
     textareaRef.current?.focus();
   };
 
-  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const loadFileIntoEditor = async (file: File, target: 'primary' | 'baseline' = 'primary') => {
     setFileError(null);
     setEncodingWarning(null);
     setClipboardHint(null);
-    const file = event.target.files?.[0];
-    if (!file) return;
 
     const lowerName = file.name.toLowerCase();
     const supportedExt =
@@ -95,31 +160,69 @@ export function LogInputScreen({
       file.type !== 'application/json'
     ) {
       setFileError('Only .log, .txt, .json, and .jsonl text files are supported.');
-      event.target.value = '';
       return;
     }
 
-    if (file.size > 2 * 1024 * 1024) {
-      setFileError('File exceeds the 2 MB local editor limit. Paste the relevant error window instead.');
-      event.target.value = '';
+    if (file.size > MAX_EXTRACTABLE_LOG_BYTES) {
+      setFileError('File exceeds 32 MB. Export a narrower time range around the incident first.');
       return;
     }
 
     try {
-      const content = await file.text();
+      const rawContent = await file.text();
       const cleanName = sanitizeSourceName(file.name);
-      onChangeRawLog(content);
-      setImportedFilename(cleanName);
-      onChangeSourceName?.(cleanName);
-      if (content.includes('\uFFFD')) {
+      let finalContent = rawContent;
+
+      if (file.size > MAX_INLINE_LOG_BYTES) {
+        const windowed = extractHighSignalLogWindow(rawContent);
+        finalContent = windowed.extracted;
+        setClipboardHint(
+          `Large file (${(file.size / (1024 * 1024)).toFixed(1)} MB, ${windowed.totalLines.toLocaleString()} lines): automatically extracted ${windowed.keptLines.toLocaleString()} startup, error/stack, and recent lines locally.`
+        );
+      }
+
+      if (target === 'baseline') {
+        onChangeBaselineLog?.(finalContent);
+        onChangeBaselineSourceName?.(cleanName);
+        setCompareOpen(true);
+      } else {
+        onChangeRawLog(finalContent);
+        setImportedFilename(cleanName);
+        onChangeSourceName?.(cleanName);
+      }
+
+      if (rawContent.includes('\uFFFD')) {
         setEncodingWarning(
           'Some invalid UTF-8 byte sequences in the imported file were safely replaced so local parsing could continue.'
         );
       }
     } catch {
       setFileError('Could not read the selected file.');
-    } finally {
-      event.target.value = '';
+    }
+  };
+
+  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      await loadFileIntoEditor(file, 'primary');
+    }
+    event.target.value = '';
+  };
+
+  const handleBaselineFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      await loadFileIntoEditor(file, 'baseline');
+    }
+    event.target.value = '';
+  };
+
+  const handleDropFile = async (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDraggingOver(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) {
+      await loadFileIntoEditor(file, 'primary');
     }
   };
 
@@ -128,6 +231,15 @@ export function LogInputScreen({
     onChangeRawLog(fixture.content);
     setImportedFilename(cleanName);
     onChangeSourceName?.(cleanName);
+    if (fixture.baselineContent && onChangeBaselineLog) {
+      onChangeBaselineLog(fixture.baselineContent);
+      onChangeBaselineSourceName?.(
+        sanitizeSourceName(fixture.baselineSourceName || 'baseline.log')
+      );
+      setCompareOpen(true);
+    } else if (onChangeBaselineLog) {
+      onChangeBaselineLog('');
+    }
     setFileError(null);
     setEncodingWarning(null);
     setClipboardHint(null);
@@ -196,15 +308,30 @@ export function LogInputScreen({
           </Button>
         </div>
 
-        {/* Darker Well Log Editor */}
+        {/* Darker Well Log Editor (supports drag-and-drop) */}
         <div className="space-y-2">
-          <div className="surface-well overflow-hidden focus-within:border-[var(--accent-primary)] focus-within:shadow-[0_0_0_3px_var(--ring-accent)] transition-colors">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!isDraggingOver) setIsDraggingOver(true);
+            }}
+            onDragLeave={() => setIsDraggingOver(false)}
+            onDrop={handleDropFile}
+            className={`surface-well overflow-hidden focus-within:border-[var(--accent-primary)] focus-within:shadow-[0_0_0_3px_var(--ring-accent)] transition-colors ${
+              isDraggingOver
+                ? '!border-[var(--accent-primary)] shadow-[0_0_0_3px_var(--ring-accent)]'
+                : ''
+            }`}
+          >
             <div className="px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <FileText className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" aria-hidden="true" />
                 <span className="font-mono text-xs text-[var(--text-primary)] truncate">
                   {displayFilename || 'pasted-log.txt'}
                 </span>
+                {isDraggingOver && (
+                  <Badge tone="accent">Drop file to import locally</Badge>
+                )}
               </div>
 
               {trimmedLength > 0 && (
@@ -250,7 +377,7 @@ export function LogInputScreen({
               <span aria-hidden="true">·</span>
               <span>{charCount.toLocaleString()} chars</span>
             </div>
-            <span>Supports .log, .txt, .json, .jsonl, .ndjson · max 2 MB</span>
+            <span>Drop or import .log, .txt, .json, .jsonl · auto-windows files &gt;2 MB</span>
           </div>
         </div>
 
@@ -261,6 +388,94 @@ export function LogInputScreen({
           </Alert>
         )}
         {clipboardHint && <Alert tone="info">{clipboardHint}</Alert>}
+
+        {/* Optional Baseline / Second Log Comparison */}
+        {onChangeBaselineLog && (
+          <div className="surface-card overflow-hidden">
+            <input
+              ref={baselineFileInputRef}
+              type="file"
+              accept=".log,.txt,.json,.jsonl,.ndjson,text/plain,application/json"
+              onChange={handleBaselineFileChange}
+              className="hidden"
+              tabIndex={-1}
+              aria-hidden="true"
+            />
+            <button
+              type="button"
+              onClick={() => setCompareOpen((v) => !v)}
+              aria-expanded={compareOpen}
+              className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-elevated)]/45 active:bg-[var(--bg-elevated)] transition-colors cursor-pointer logan-focus-ring"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <GitCompareArrows
+                  className="w-4 h-4 text-[var(--accent-primary)] shrink-0"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    Compare against baseline or second log
+                  </span>
+                  <span className="ml-2 text-xs text-[var(--text-muted)]">
+                    {baselineRawLog.trim()
+                      ? `(${sanitizeSourceName(baselineSourceName)} attached)`
+                      : '(optional)'}
+                  </span>
+                </div>
+              </div>
+              {compareOpen ? (
+                <ChevronUp className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
+              )}
+            </button>
+
+            {compareOpen && (
+              <div className="border-t border-[var(--border-subtle)] p-4 space-y-2.5 bg-[var(--bg-well)]/50">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                  <span>
+                    Paste a healthy pre-deploy log or upstream service capture. logan sanitizes both
+                    captures locally and highlights new vs. resolved exceptions and status codes.
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => baselineFileInputRef.current?.click()}
+                    >
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Import baseline</span>
+                    </Button>
+                    {baselineRawLog.trim().length > 0 && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          onChangeBaselineLog('');
+                          onChangeBaselineSourceName?.('baseline-log.txt');
+                        }}
+                      >
+                        Clear
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <label htmlFor="baseline-log-textarea" className="sr-only">
+                  Baseline or comparison log
+                </label>
+                <Textarea
+                  id="baseline-log-textarea"
+                  mono
+                  rows={5}
+                  value={baselineRawLog}
+                  onChange={(e) => onChangeBaselineLog(e.target.value)}
+                  placeholder="Paste healthy baseline log (e.g., pre-deploy v2.4.0) to diff exceptions, error codes, and HTTP statuses..."
+                  spellCheck={false}
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="space-y-1.5">
           <label

@@ -317,9 +317,9 @@ internal class MediaPipeLocalLlm(private val context: Context) {
     private fun createCpuEngine(): LlmInference {
         activeBackend = "CPU"
         return try {
-            createEngineWithBackend(LlmInference.Backend.CPU, 2048)
-        } catch (_: Throwable) {
             createEngineWithBackend(LlmInference.Backend.CPU, 1280)
+        } catch (_: Throwable) {
+            createEngineWithBackend(LlmInference.Backend.CPU, 1024)
         }
     }
 
@@ -349,9 +349,9 @@ internal class MediaPipeLocalLlm(private val context: Context) {
                 }
                 activeBackend = "GPU"
                 try {
-                    createEngineWithBackend(LlmInference.Backend.GPU, 2048)
-                } catch (_: Throwable) {
                     createEngineWithBackend(LlmInference.Backend.GPU, 1280)
+                } catch (_: Throwable) {
+                    createEngineWithBackend(LlmInference.Backend.GPU, 1024)
                 }
             } catch (_: Throwable) {
                 runCatching { gpuGuardLockFile.delete() }

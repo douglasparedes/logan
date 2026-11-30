@@ -212,6 +212,27 @@ internal class LoganAiEngine(private val context: Context) {
         }
     }
 
+    fun getFirebaseConfig(): JSObject? {
+        if (!isFirebaseConfigured()) return null
+        return try {
+            val opts = FirebaseApp.getInstance().options
+            val apiKey = opts.apiKey?.trim().orEmpty()
+            val projectId = opts.projectId?.trim().orEmpty()
+            val appId = opts.applicationId.trim()
+            if (apiKey.isEmpty() || projectId.isEmpty() || appId.isEmpty()) return null
+            JSObject().apply {
+                put("apiKey", apiKey)
+                put("projectId", projectId)
+                put("appId", appId)
+                put("authDomain", "$projectId.firebaseapp.com")
+                opts.storageBucket?.takeIf { it.isNotBlank() }?.let { put("storageBucket", it) }
+                opts.gcmSenderId?.takeIf { it.isNotBlank() }?.let { put("messagingSenderId", it) }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     suspend fun refreshRemoteConfig(): JSObject = withContext(Dispatchers.IO) {
         if (isFirebaseConfigured()) {
             try {
@@ -256,15 +277,25 @@ internal class LoganAiEngine(private val context: Context) {
                 )
             }
             InferenceMode.PREFER_ON_DEVICE -> {
-                ai.generativeModel(
-                    modelName = remoteCfg.cloudModelName,
-                    generationConfig = generationConfig {
-                        temperature = remoteCfg.temperature
-                        responseMimeType = "application/json"
-                        responseSchema = DiagnosisContractMapper.cloudDiagnosisSchema
-                    },
-                    onDeviceConfig = OnDeviceConfig(mode = InferenceMode.PREFER_ON_DEVICE)
-                )
+                if (withOnDeviceSchema) {
+                    ai.generativeModel(
+                        modelName = remoteCfg.cloudModelName,
+                        generationConfig = generationConfig {
+                            temperature = remoteCfg.temperature
+                            responseMimeType = "application/json"
+                            responseSchema = DiagnosisContractMapper.cloudDiagnosisSchema
+                        },
+                        onDeviceConfig = OnDeviceConfig(mode = InferenceMode.PREFER_ON_DEVICE)
+                    )
+                } else {
+                    ai.generativeModel(
+                        modelName = remoteCfg.cloudModelName,
+                        generationConfig = generationConfig {
+                            temperature = remoteCfg.temperature
+                        },
+                        onDeviceConfig = OnDeviceConfig(mode = InferenceMode.PREFER_ON_DEVICE)
+                    )
+                }
             }
             InferenceMode.ONLY_ON_DEVICE -> {
                 if (withOnDeviceSchema) {
@@ -975,6 +1006,7 @@ internal class LoganAiEngine(private val context: Context) {
         mode: String,
         userQuestion: String?,
         preprocessingSummary: PreprocessingSummary,
+        preferredModelId: String? = null,
         explicitCloudConsent: Boolean
     ): JSObject = withContext(Dispatchers.IO) {
         if (mode != "LOCAL_ONLY" && !explicitCloudConsent) {
@@ -1171,9 +1203,38 @@ internal class LoganAiEngine(private val context: Context) {
             maxLogChars = remoteCfg.maxCloudLogChars
         )
 
+        val effectiveCloudCfg = if (!preferredModelId.isNullOrBlank()) {
+            remoteCfg.copy(cloudModelName = preferredModelId.trim())
+        } else {
+            remoteCfg
+        }
+
         val response = try {
-            val model = buildCloudOrHybridModel(targetInferenceMode, remoteCfg)
-            model.generateContent(prompt)
+            if (targetInferenceMode == InferenceMode.PREFER_ON_DEVICE) {
+                try {
+                    val hybridModel = buildCloudOrHybridModel(
+                        InferenceMode.PREFER_ON_DEVICE,
+                        effectiveCloudCfg,
+                        withOnDeviceSchema = false
+                    )
+                    hybridModel.generateContent(prompt)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (hybridErr: Throwable) {
+                    if (isNetworkConnected()) {
+                        val cloudFallback = buildCloudOrHybridModel(
+                            InferenceMode.ONLY_IN_CLOUD,
+                            effectiveCloudCfg
+                        )
+                        cloudFallback.generateContent(prompt)
+                    } else {
+                        throw hybridErr
+                    }
+                }
+            } else {
+                val model = buildCloudOrHybridModel(targetInferenceMode, effectiveCloudCfg)
+                model.generateContent(prompt)
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -1206,9 +1267,9 @@ internal class LoganAiEngine(private val context: Context) {
         }
 
         val elapsedMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
-        val modelUsedName = if (actualSource == "ON_DEVICE") ON_DEVICE_MODEL_NAME else remoteCfg.cloudModelName
+        val modelUsedName = if (actualSource == "ON_DEVICE") ON_DEVICE_MODEL_NAME else effectiveCloudCfg.cloudModelName
         val caveatNotice = if (mode == "HYBRID_ALLOWED" && actualSource == "IN_CLOUD") {
-            "On-device Gemini Nano could not fulfill this prompt; sanitized log fell back to Firebase AI Logic (${remoteCfg.cloudModelName}) with App Check protection."
+            "On-device Gemini Nano could not fulfill this prompt; sanitized log fell back to Firebase AI Logic (${effectiveCloudCfg.cloudModelName}) with App Check protection."
         } else {
             null
         }

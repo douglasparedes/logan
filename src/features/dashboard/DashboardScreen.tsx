@@ -3,6 +3,7 @@ import {
   ChevronRight,
   Clock,
   FileSearch,
+  Play,
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
@@ -26,6 +27,10 @@ interface DashboardScreenProps {
   runtimeStatus: RuntimeStatus | null;
   aiReady: boolean;
   recentAnalyses: SavedAnalysis[];
+  hasActiveUnsavedReport?: boolean;
+  activeReportTitle?: string;
+  onResumeActiveReport?: () => void;
+  onTryLiveDemo?: () => void;
   onStartNewAnalysis: () => void;
   onOpenAiSetup: () => void;
   onOpenHistory: () => void;
@@ -94,6 +99,10 @@ export function DashboardScreen({
   runtimeStatus,
   aiReady,
   recentAnalyses,
+  hasActiveUnsavedReport = false,
+  activeReportTitle,
+  onResumeActiveReport,
+  onTryLiveDemo,
   onStartNewAnalysis,
   onOpenAiSetup,
   onOpenHistory,
@@ -105,6 +114,24 @@ export function DashboardScreen({
 
   return (
     <div className="space-y-8">
+      {/* Resume Active Unsaved Investigation Banner */}
+      {hasActiveUnsavedReport && onResumeActiveReport && (
+        <div className="surface-card p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-[color-mix(in_srgb,var(--accent-primary)_38%,transparent)] bg-[var(--accent-soft)]">
+          <div className="space-y-0.5 min-w-0">
+            <div className="text-xs font-mono text-[var(--accent-primary)]">
+              Active unsaved investigation
+            </div>
+            <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
+              {activeReportTitle || 'Diagnosis report ready to inspect or save'}
+            </div>
+          </div>
+          <Button size="sm" onClick={onResumeActiveReport} className="shrink-0">
+            <span>Resume report</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+
       {/* Primary Hero Section with faint dot-grid header background */}
       <section className="relative overflow-hidden -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 -mt-5 lg:-mt-8 pt-6 lg:pt-9 pb-2 space-y-5">
         <div className="logan-dots absolute inset-x-0 top-0 h-[260px]" aria-hidden="true" />
@@ -124,6 +151,17 @@ export function DashboardScreen({
             <span>Investigate logs</span>
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Button>
+          {onTryLiveDemo && (
+            <Button
+              size="lg"
+              variant="secondary"
+              onClick={onTryLiveDemo}
+              className="w-full sm:w-auto"
+            >
+              <Play className="w-3.5 h-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+              <span>Try instant demo</span>
+            </Button>
+          )}
           <div className="grid grid-cols-2 sm:flex items-center gap-2.5">
             {!aiReady && (
               <Button

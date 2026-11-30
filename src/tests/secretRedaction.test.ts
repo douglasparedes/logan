@@ -8,12 +8,16 @@ import {
   StepPriority,
   type StructuredDiagnosis,
 } from '../core/domain/types';
-import { detectSensitiveData } from '../processing/detection/secretDetector';
+import {
+  detectSensitiveData,
+  validateSafeCustomRegex,
+} from '../processing/detection/secretDetector';
 import { parseLogContent } from '../processing/parser/logParser';
 import {
   addManualRedactionFindings,
   applyRedactions,
   buildCloudSafeLog,
+  collapseRepetitiveProse,
   summarizeSecurityFindings,
 } from '../processing/redaction/redactionEngine';
 import {
@@ -249,4 +253,53 @@ test('buildNumberedLogWindow preserves exact [L<n>] line numbers and groundDiagn
   assert.equal(grounded.evidence[0].excerpt, `${lines[59]}\n${lines[60]}`);
   assert.equal(grounded.evidence[1].startLine, 60);
   assert.equal(grounded.evidence[1].excerpt, lines[59]);
+});
+
+test('detects Cookie headers, Google OAuth ya29, GitHub fine-grained PATs, and Azure AccountKey while ignoring non-secret status words', () => {
+  const log = [
+    'Cookie: session_id=synth_cookie_val_998877665544',
+    'Authorization: Bearer ya29.a0SyntheticGoogleToken1122334455667788',
+    'token=github_pat_11AAABBBCCC000111222333444555666',
+    'DefaultEndpointsProtocol=https;AccountName=dev;AccountKey=SyntheticAzureAccountKeyBase64Value0011223344==;',
+    'Auth status: password=missing secret=expired pwd=invalid real_pwd= RealSecretPass99!',
+    'password=RealSecretPass99!',
+  ].join('\n');
+
+  const findings = detectSensitiveData(log);
+  const redacted = applyRedactions(log, findings);
+
+  assert.equal(redacted.sanitizedLog.includes('synth_cookie_val_998877665544'), false);
+  assert.equal(redacted.sanitizedLog.includes('ya29.a0SyntheticGoogleToken'), false);
+  assert.equal(redacted.sanitizedLog.includes('github_pat_11AAABBBCCC'), false);
+  assert.equal(redacted.sanitizedLog.includes('SyntheticAzureAccountKeyBase64Value'), false);
+  assert.equal(redacted.sanitizedLog.includes('RealSecretPass99!'), false);
+
+  // Status words must stay readable for accurate diagnosis
+  assert.ok(redacted.sanitizedLog.includes('password=missing'));
+  assert.ok(redacted.sanitizedLog.includes('secret=expired'));
+  assert.ok(redacted.sanitizedLog.includes('pwd=invalid'));
+});
+
+test('validateSafeCustomRegex blocks nested quantifier ReDoS patterns and oversized regexes', () => {
+  assert.equal(validateSafeCustomRegex('ORG-\\d{6}').valid, true);
+  assert.equal(validateSafeCustomRegex('').valid, false);
+  assert.equal(validateSafeCustomRegex('(a+)+$').valid, false);
+  assert.equal(validateSafeCustomRegex('([a-z]*)*').valid, false);
+  assert.equal(validateSafeCustomRegex('x'.repeat(501)).valid, false);
+
+  // Unsafe custom pattern is skipped cleanly during detectSensitiveData
+  const safeFindings = detectSensitiveData('ORG-123456 aaaaaaaaaaaaa!', [
+    { id: 'bad_redos', label: 'ReDoS', pattern: '(a+)+$', enabled: true },
+    { id: 'good_org', label: 'Org', pattern: 'ORG-\\d{6}', enabled: true },
+  ]);
+  assert.equal(safeFindings.length, 1);
+  assert.equal(safeFindings[0].originalValue, 'ORG-123456');
+});
+
+test('collapseRepetitiveProse eliminates quantized 1B LLM sentence repetition loops', () => {
+  const repeatedLoop = Array(15)
+    .fill('This could be due an error on an external server or an internal error.')
+    .join(' ');
+  const cleaned = collapseRepetitiveProse(repeatedLoop);
+  assert.equal(cleaned, 'This could be due an error on an external server or an internal error.');
 });
