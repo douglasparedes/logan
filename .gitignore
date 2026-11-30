@@ -23,12 +23,16 @@ android/local.properties
 !android/local.properties.example
 android/app/google-services.json
 
-# Hackathon demo video workspace (Remotion, ElevenLabs audio, footage & renders)
+# Hackathon demo video & internal UI redesign workspaces (not part of the app)
 demo-video/
+docs/redesign/
+Logan*Redesign-project/
 
 # AI agent skills, lockfiles & IDE artifacts (not part of the app)
 .agents/
+.impeccable/
 skills-lock.json
+bun.lock
 .aistudio/
 .claude/
 .cursor/
