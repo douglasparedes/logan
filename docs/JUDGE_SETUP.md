@@ -55,10 +55,10 @@ npx -y firebase-tools@latest deploy --only firestore:rules,remoteconfig,auth
 
 ## Path C · 30-Second Zero-Provisioning Cloud Shortcut (Optional)
 
-If you want to test **`gemini-4-hydrogen`** and **`gemini-4-carbon`** immediately without setting up a Firebase project first:
+If you want to test **`gemini-4-hydrogen`** (free default) or **`gemini-4-carbon`** (requires an own/paid API key) without setting up a Firebase project first:
 
 1. Install dependencies and start the app (`npm install && npm run dev`).
-2. Generate a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+2. Generate an API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) (`gemini-4-hydrogen` works on the free tier; `gemini-4-carbon` requires a paid-tier API key).
 3. Paste the key in **Model & privacy (AI Setup) → Option 3 (Gemini API Key)** and click **Verify & Save** (or set `VITE_GEMINI_API_KEY="AIza..."` in `.env.local`).
 
 ---

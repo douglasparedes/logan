@@ -10,6 +10,13 @@ rules_version = '2';
 //   SANITIZED diagnosis/investigation reports and non-sensitive UI/runtime
 //   preferences.
 //
+// Authentication & Judge Access Gate (`logan-423da`):
+//   - Requires a non-anonymous authenticated Firebase Auth user
+//     (`request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous'`),
+//     such as the Email/Password judge test account or Google Sign-In.
+//   - Firebase Anonymous Auth sessions (`sign_in_provider == 'anonymous'`) and
+//     unauthenticated requests are strictly rejected.
+//
 // Critical Privacy Boundary (NEVER Permitted in Firestore):
 //   - `originalLog` (raw unredacted log text)
 //   - `redactions` (raw secret findings / placeholder-to-secret mappings)
@@ -23,7 +30,8 @@ rules_version = '2';
 // ---------------------------------------------------------------
 // 1. Collection: /users/{userId}/analyses/{analysisId}
 //    Document ID: {analysisId} (1..128 chars, must equal `data.id`)
-//    Access: Authenticated owner only (`request.auth.uid == userId`)
+//    Access: Non-anonymous authenticated owner only (`request.auth.uid == userId`,
+//            `sign_in_provider != 'anonymous'`)
 //    Operations: get, list (`read`), create, update, delete
 //    Required Fields (11):
 //      - id: string (1..128 chars, == analysisId, immutable on update)
@@ -49,7 +57,8 @@ rules_version = '2';
 // ---------------------------------------------------------------
 // 2. Singleton Document: /users/{userId}/settings/preferences
 //    Document ID: literal `preferences` ONLY (other IDs in `settings` denied)
-//    Access: Authenticated owner only (`request.auth.uid == userId`)
+//    Access: Non-anonymous authenticated owner only (`request.auth.uid == userId`,
+//            `sign_in_provider != 'anonymous'`)
 //    Operations: get, create, update, delete
 //    Allowed Optional Fields (7):
 //      - theme: string enum in ['system', 'dark', 'light']
@@ -73,10 +82,18 @@ service cloud.firestore {
     // Helper Functions
     // ===============================================================
 
-    // Verify the request comes from a signed-in Firebase Auth user
-    // (supports Google Sign-In and Firebase Anonymous Auth).
+    // Verify the request comes from a non-anonymous authenticated Firebase Auth user
+    // (such as the Email/Password judge test account or Google Sign-In).
+    // Firebase Anonymous Auth sessions (`sign_in_provider == 'anonymous'`) are rejected.
     function isAuthenticated() {
-      return request.auth != null;
+      return request.auth != null &&
+        request.auth.token != null &&
+        'firebase' in request.auth.token &&
+        request.auth.token.firebase is map &&
+        'sign_in_provider' in request.auth.token.firebase &&
+        request.auth.token.firebase.sign_in_provider is string &&
+        request.auth.token.firebase.sign_in_provider.size() >= 1 &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
     // Verify the signed-in user owns the user-scoped path `{userId}`.

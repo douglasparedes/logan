@@ -158,6 +158,20 @@ export class LoganAIService implements LoganAI {
       }
     }
 
+    // On Web, Gemini 4 Carbon requires an own/paid Gemini API key (not available on the Spark free tier)
+    const isCarbonRequested = modelId.trim().toLowerCase().includes('carbon');
+    if (isCarbonRequested && !this.adapter.isNativeAndroid) {
+      if (request.geminiApiKey?.trim()) {
+        return runCloudInvestigationLoop(request, () =>
+          createGeminiApiCloudSession(request.geminiApiKey!, modelId)
+        );
+      }
+      throw new LoganAIError(
+        'MODEL_UNAVAILABLE',
+        'Gemini 4 Carbon works only with your own paid Gemini API key. Switch to Gemini 4 Hydrogen (default free cloud model) or add a paid Gemini API key in AI Setup.'
+      );
+    }
+
     // 2. Use Web Firebase AI Logic (`ONLY_IN_CLOUD` + limited-use App Check tokens) when configured
     if (isFirebaseWebConfigured()) {
       try {
@@ -352,6 +366,7 @@ export class LoganAIService implements LoganAI {
 
       try {
         let session = null;
+        const isCarbonFollowUp = modelId.trim().toLowerCase().includes('carbon');
         if (this.adapter instanceof CapacitorNativeAdapter && this.adapter.isNativeAndroid) {
           const plugin = this.adapter.getNativePlugin();
           const st = await this.adapter.getRuntimeStatus().catch(() => null);
@@ -359,11 +374,17 @@ export class LoganAIService implements LoganAI {
             session = createAndroidNativeCloudSession(plugin, modelId);
           }
         }
-        if (!session && isFirebaseWebConfigured()) {
-          session = await createFirebaseWebCloudSession(modelId);
-        }
-        if (!session && params.geminiApiKey?.trim()) {
-          session = createGeminiApiCloudSession(params.geminiApiKey, modelId);
+        if (!session && isCarbonFollowUp && !this.adapter.isNativeAndroid) {
+          if (params.geminiApiKey?.trim()) {
+            session = createGeminiApiCloudSession(params.geminiApiKey, modelId);
+          }
+        } else {
+          if (!session && isFirebaseWebConfigured()) {
+            session = await createFirebaseWebCloudSession(modelId);
+          }
+          if (!session && params.geminiApiKey?.trim()) {
+            session = createGeminiApiCloudSession(params.geminiApiKey, modelId);
+          }
         }
 
         if (session) {
@@ -691,16 +712,26 @@ export class LoganAIService implements LoganAI {
         );
       }
 
+      const remoteCfg = getActiveRemoteAiConfig();
+      const targetModel = request.preferredModelId?.trim() || remoteCfg.cloudModelName;
+      const isCarbonHybrid = targetModel.toLowerCase().includes('carbon');
+
+      if (isCarbonHybrid && !this.adapter.isNativeAndroid && !request.geminiApiKey?.trim()) {
+        throw new LoganAIError(
+          'MODEL_UNAVAILABLE',
+          'Gemini 4 Carbon works only with your own paid Gemini API key. Switch to Gemini 4 Hydrogen (default free cloud model) or add a paid Gemini API key in AI Setup.'
+        );
+      }
+
       const preferDirectApiKey =
         Boolean(request.geminiApiKey?.trim()) &&
         !this.adapter.isNativeAndroid &&
-        !isFirebaseWebConfigured();
+        (!isFirebaseWebConfigured() || isCarbonHybrid);
 
       let hybridRes: AnalysisResult;
       if (preferDirectApiKey && request.geminiApiKey?.trim()) {
-        const remoteCfg = getActiveRemoteAiConfig();
         hybridRes = await analyzeWithGeminiApiKey(request, request.geminiApiKey, {
-          modelName: request.preferredModelId?.trim() || remoteCfg.cloudModelName,
+          modelName: targetModel,
           temperature: remoteCfg.temperature,
           maxLogChars: remoteCfg.maxCloudLogChars,
           extraGuidance: remoteCfg.promptGuidance,

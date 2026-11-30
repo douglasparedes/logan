@@ -13,10 +13,12 @@ import {
   CLOUD_INVESTIGATOR_MODELS,
   CLOUD_MODEL_HYDROGEN,
   RuntimeAvailabilityStatus,
+  isCarbonDeepModel,
   type AppSettings,
   type FirebaseEcosystemStatus,
   type RuntimeStatus,
 } from '../../core/domain/types';
+import { Alert } from '../../components/feedback/Alert';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
@@ -35,6 +37,7 @@ interface AiModelSectionProps {
   isDownloadingModel: boolean;
   isWarmingUpModel: boolean;
   isAuthBusy: boolean;
+  judgeAuthRequired?: boolean;
   onUpdateSettings: (next: AppSettings) => void;
   onOpenAiSetup: () => void;
   onRefreshRuntime: () => void;
@@ -79,6 +82,7 @@ export function AiModelSection({
   isDownloadingModel,
   isWarmingUpModel,
   isAuthBusy,
+  judgeAuthRequired = false,
   onUpdateSettings,
   onOpenAiSetup,
   onRefreshRuntime,
@@ -199,10 +203,9 @@ export function AiModelSection({
                 Default cloud investigator model
               </label>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Choose between <span className="font-mono">gemini-4-hydrogen</span> (fast 6-step
-                default) and <span className="font-mono">gemini-4-carbon</span> (advanced 10-step
-                deep reasoning). You can also switch per run on the investigation screen—never
-                auto-escalates.
+                <span className="font-mono">gemini-4-hydrogen</span> is the default cloud route
+                (included on the free tier). <span className="font-mono">gemini-4-carbon</span>{' '}
+                (10-step deep reasoning) works only when you supply your own paid Gemini API key.
               </p>
             </div>
 
@@ -274,6 +277,37 @@ export function AiModelSection({
               );
             })}
           </div>
+
+          {runtimeStatus?.platform !== 'android-capacitor' &&
+            isCarbonDeepModel(settings.preferredCloudModel?.trim() || CLOUD_MODEL_HYDROGEN) &&
+            !settings.geminiApiKey?.trim() && (
+              <Alert tone="warning" title="Own/paid Gemini API key required for Carbon">
+                <div className="space-y-2">
+                  <p>
+                    <span className="font-mono">gemini-4-carbon</span> is not available on the free
+                    tier. Add your own paid Gemini API key in AI runtime options or keep{' '}
+                    <span className="font-mono">gemini-4-hydrogen</span> as the default cloud route.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="secondary" onClick={onOpenAiSetup}>
+                      Add own/paid API key
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        onUpdateSettings({
+                          ...settings,
+                          preferredCloudModel: CLOUD_MODEL_HYDROGEN,
+                        })
+                      }
+                    >
+                      Use Hydrogen (default)
+                    </Button>
+                  </div>
+                </div>
+              </Alert>
+            )}
         </div>
 
         {/* Remote Config dynamic parameters */}
@@ -305,7 +339,7 @@ export function AiModelSection({
           </Button>
         </div>
 
-        {/* Optional Firebase Authentication for Sanitized Sync */}
+        {/* Firebase Authentication Session */}
         {firebaseStatus.configured && (
           <div className="px-4 py-3.5 space-y-2.5">
             <div className="space-y-0.5">
@@ -314,7 +348,9 @@ export function AiModelSection({
                   className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0"
                   aria-hidden="true"
                 />
-                <span>Optional Firebase Sync Session</span>
+                <span>
+                  {judgeAuthRequired ? 'Authenticated Judge Session' : 'Optional Firebase Sync Session'}
+                </span>
               </div>
               <div className="text-xs text-[var(--text-secondary)]">
                 {firebaseStatus.authUser ? (
@@ -338,7 +374,7 @@ export function AiModelSection({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {!firebaseStatus.authUser && (
+              {!judgeAuthRequired && !firebaseStatus.authUser && (
                 <Button
                   variant="secondary"
                   size="sm"
@@ -349,7 +385,8 @@ export function AiModelSection({
                   <span>Anonymous Auth</span>
                 </Button>
               )}
-              {runtimeStatus?.platform !== 'android-capacitor' &&
+              {!judgeAuthRequired &&
+                runtimeStatus?.platform !== 'android-capacitor' &&
                 (!firebaseStatus.authUser || firebaseStatus.authUser.isAnonymous) && (
                   <Button
                     variant="secondary"

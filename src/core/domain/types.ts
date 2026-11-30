@@ -207,6 +207,7 @@ export interface CloudModelOption {
   title: string;
   tierLabel: string;
   maxSteps: number;
+  requiresPaidApiKey?: boolean;
   description: string;
 }
 
@@ -214,18 +215,20 @@ export const CLOUD_INVESTIGATOR_MODELS: readonly CloudModelOption[] = [
   {
     id: CLOUD_MODEL_HYDROGEN,
     title: 'Gemini 4 Hydrogen',
-    tierLabel: 'Standard · 6 steps',
+    tierLabel: 'Default · Free tier · 6 steps',
     maxSteps: 6,
+    requiresPaidApiKey: false,
     description:
-      'Fast, cost-efficient multi-step triage for common exceptions, connection errors, and single-service logs.',
+      'Default cloud model (included on Firebase AI Logic free tier). Fast 6-step evidence triage for exceptions, connection errors, and service logs.',
   },
   {
     id: CLOUD_MODEL_CARBON,
     title: 'Gemini 4 Carbon',
-    tierLabel: 'Advanced · 10 steps',
+    tierLabel: 'Own/Paid API key · 10 steps',
     maxSteps: 10,
+    requiresPaidApiKey: true,
     description:
-      'Deeper multi-hypothesis reasoning and 10-step evidence inspection for complex stack traces, race conditions, and cascading failures.',
+      'Works only with your own paid Gemini API key (not included on the free tier). Deeper 10-step reasoning for complex stack traces and cascading failures.',
   },
 ];
 
@@ -258,6 +261,7 @@ export interface FirebaseEcosystemStatus {
   appCheckDebugMode: boolean;
   remoteConfig: RemoteAiConfig;
   authUser: FirebaseAuthUser | null;
+  authReady?: boolean;
   firestoreAvailable: boolean;
 }
 

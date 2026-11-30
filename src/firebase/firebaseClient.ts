@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { deleteApp, getApps, initializeApp, type FirebaseApp, type FirebaseOptions } from 'firebase/app';
 import {
   ReCaptchaEnterpriseProvider,
@@ -9,6 +10,7 @@ import {
   getAuth,
   onAuthStateChanged,
   signInAnonymously,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   type Auth,
@@ -51,18 +53,55 @@ export interface FirebaseRuntimeOverrides {
   appCheckDebugToken?: string;
 }
 
-interface EnvRecord {
-  [key: string]: unknown;
-}
+type PublicFirebaseEnvKey =
+  | 'VITE_FIREBASE_API_KEY'
+  | 'VITE_FIREBASE_AUTH_DOMAIN'
+  | 'VITE_FIREBASE_PROJECT_ID'
+  | 'VITE_FIREBASE_STORAGE_BUCKET'
+  | 'VITE_FIREBASE_MESSAGING_SENDER_ID'
+  | 'VITE_FIREBASE_APP_ID'
+  | 'VITE_RECAPTCHA_ENTERPRISE_SITE_KEY'
+  | 'VITE_REQUIRE_JUDGE_AUTH'
+  | 'VITE_ALLOWED_JUDGE_EMAIL';
 
-function readEnv(key: string): string {
-  const metaEnv: EnvRecord =
-    typeof import.meta !== 'undefined' && (import.meta as unknown as { env?: EnvRecord }).env
-      ? ((import.meta as unknown as { env: EnvRecord }).env ?? {})
-      : {};
-  const val = metaEnv[key];
-  if (typeof val === 'string' && val.trim()) {
-    return val.trim();
+/**
+ * Reads public Vite env vars via static property access so Vite never serializes
+ * the full `import.meta.env` object (or local debug secrets) into production bundles.
+ */
+function readEnv(key: PublicFirebaseEnvKey): string {
+  let staticVal: unknown;
+  switch (key) {
+    case 'VITE_FIREBASE_API_KEY':
+      staticVal = import.meta.env?.VITE_FIREBASE_API_KEY;
+      break;
+    case 'VITE_FIREBASE_AUTH_DOMAIN':
+      staticVal = import.meta.env?.VITE_FIREBASE_AUTH_DOMAIN;
+      break;
+    case 'VITE_FIREBASE_PROJECT_ID':
+      staticVal = import.meta.env?.VITE_FIREBASE_PROJECT_ID;
+      break;
+    case 'VITE_FIREBASE_STORAGE_BUCKET':
+      staticVal = import.meta.env?.VITE_FIREBASE_STORAGE_BUCKET;
+      break;
+    case 'VITE_FIREBASE_MESSAGING_SENDER_ID':
+      staticVal = import.meta.env?.VITE_FIREBASE_MESSAGING_SENDER_ID;
+      break;
+    case 'VITE_FIREBASE_APP_ID':
+      staticVal = import.meta.env?.VITE_FIREBASE_APP_ID;
+      break;
+    case 'VITE_RECAPTCHA_ENTERPRISE_SITE_KEY':
+      staticVal = import.meta.env?.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY;
+      break;
+    case 'VITE_REQUIRE_JUDGE_AUTH':
+      staticVal = import.meta.env?.VITE_REQUIRE_JUDGE_AUTH;
+      break;
+    case 'VITE_ALLOWED_JUDGE_EMAIL':
+      staticVal = import.meta.env?.VITE_ALLOWED_JUDGE_EMAIL;
+      break;
+  }
+
+  if (typeof staticVal === 'string' && staticVal.trim()) {
+    return staticVal.trim();
   }
   if (typeof process !== 'undefined' && process.env && typeof process.env[key] === 'string') {
     return process.env[key]!.trim();
@@ -71,16 +110,66 @@ function readEnv(key: string): string {
 }
 
 function isDevEnvironment(): boolean {
-  const metaEnv: EnvRecord =
-    typeof import.meta !== 'undefined' && (import.meta as unknown as { env?: EnvRecord }).env
-      ? ((import.meta as unknown as { env: EnvRecord }).env ?? {})
-      : {};
-  if (metaEnv.DEV === true || metaEnv.MODE === 'development') return true;
+  if (import.meta.env?.DEV === true || import.meta.env?.MODE === 'development') {
+    return true;
+  }
   if (typeof window !== 'undefined') {
     const host = window.location?.hostname || '';
     if (host === 'localhost' || host === '127.0.0.1') return true;
   }
   return false;
+}
+
+function readDevDebugToken(overrides?: FirebaseRuntimeOverrides): string {
+  if (import.meta.env?.DEV) {
+    const devEnvToken = import.meta.env?.VITE_APPCHECK_DEBUG_TOKEN;
+    if (typeof devEnvToken === 'string' && devEnvToken.trim()) {
+      return devEnvToken.trim();
+    }
+  }
+  if (isDevEnvironment() && overrides?.appCheckDebugToken?.trim()) {
+    return overrides.appCheckDebugToken.trim();
+  }
+  return '';
+}
+
+export function resolveAppCheckMode(params: {
+  siteKey?: string;
+  explicitDebugToken?: string;
+  isDev: boolean;
+}): {
+  enabled: boolean;
+  debugMode: boolean;
+  providerSiteKey: string | null;
+  debugTokenValue: string | boolean | null;
+} {
+  const cleanSiteKey = params.siteKey?.trim() || '';
+  const cleanDebugToken = params.isDev ? params.explicitDebugToken?.trim() || '' : '';
+
+  if (params.isDev) {
+    return {
+      enabled: true,
+      debugMode: true,
+      providerSiteKey: cleanSiteKey || 'debug-local-development-placeholder',
+      debugTokenValue: cleanDebugToken || true,
+    };
+  }
+
+  if (cleanSiteKey) {
+    return {
+      enabled: true,
+      debugMode: false,
+      providerSiteKey: cleanSiteKey,
+      debugTokenValue: null,
+    };
+  }
+
+  return {
+    enabled: false,
+    debugMode: false,
+    providerSiteKey: null,
+    debugTokenValue: null,
+  };
 }
 
 export function parseFirebaseConfigInput(raw?: string): FirebaseOptions | null {
@@ -166,6 +255,8 @@ let appCheckDebugActive = false;
 let cachedRemoteConfig: RemoteConfig | null = null;
 let cachedRemoteValues: RemoteAiConfig = { ...DEFAULT_REMOTE_AI_CONFIG };
 let cachedAuth: Auth | null = null;
+let authHydrated = false;
+let authHydrationPromise: Promise<void> | null = null;
 let cachedFirestore: Firestore | null = null;
 let currentOverrides: FirebaseRuntimeOverrides = {};
 
@@ -182,39 +273,91 @@ function mapFirebaseUser(user: User | null): FirebaseAuthUser | null {
   };
 }
 
+export function isJudgeGateRequiredOnWeb(options?: {
+  isNativePlatform?: boolean;
+  requireJudgeAuthEnv?: string;
+}): boolean {
+  const isNative = options?.isNativePlatform ?? Capacitor.isNativePlatform();
+  if (isNative) return false;
+  const raw = (options?.requireJudgeAuthEnv ?? readEnv('VITE_REQUIRE_JUDGE_AUTH')).toLowerCase();
+  return raw === 'true' || raw === '1';
+}
+
+export function getAllowedJudgeEmail(overrideEnv?: string): string {
+  return (overrideEnv ?? readEnv('VITE_ALLOWED_JUDGE_EMAIL')).trim().toLowerCase();
+}
+
+export function isAuthorizedJudgeSession(
+  user: FirebaseAuthUser | null | undefined,
+  allowedEmailOverride?: string
+): boolean {
+  if (!user || user.isAnonymous) return false;
+  const email = user.email?.trim().toLowerCase() || '';
+  if (!email) return false;
+  const expected = (allowedEmailOverride ?? getAllowedJudgeEmail()).trim().toLowerCase();
+  if (expected) {
+    return email === expected;
+  }
+  return true;
+}
+
+export function mapFirebaseAuthErrorMessage(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+    case 'auth/invalid-email':
+      return 'Invalid judge email or password. Please verify the temporary credentials provided for evaluation.';
+    case 'auth/too-many-requests':
+      return 'Too many failed sign-in attempts. Please wait a minute before trying again.';
+    case 'auth/user-disabled':
+      return 'This temporary judge account has been disabled.';
+    case 'auth/network-request-failed':
+      return 'Network error while reaching Firebase Authentication. Check your connection and try again.';
+    case 'auth/operation-not-allowed':
+      return 'Email/Password sign-in is not enabled on this Firebase project yet.';
+    default:
+      return err instanceof Error && err.message
+        ? err.message
+        : 'Sign-in failed. Please verify your credentials and try again.';
+  }
+}
+
 function setupAppCheck(app: FirebaseApp, overrides?: FirebaseRuntimeOverrides): void {
   if (typeof window === 'undefined' && typeof self === 'undefined') return;
 
   const siteKey =
     overrides?.appCheckSiteKey?.trim() || readEnv('VITE_RECAPTCHA_ENTERPRISE_SITE_KEY');
-  const explicitDebugToken =
-    overrides?.appCheckDebugToken?.trim() || readEnv('VITE_APPCHECK_DEBUG_TOKEN');
+  const explicitDebugToken = readDevDebugToken(overrides);
+  const plan = resolveAppCheckMode({
+    siteKey,
+    explicitDebugToken,
+    isDev: isDevEnvironment(),
+  });
 
-  // Only activate debug token mode in local development or when an explicit debug token is supplied.
-  // Never fabricate a dummy CustomProvider with an empty token when attestation is unconfigured.
-  const shouldUseDebugToken = Boolean(explicitDebugToken) || isDevEnvironment();
-  if (!siteKey && !shouldUseDebugToken) {
+  if (!plan.enabled || !plan.providerSiteKey) {
     cachedAppCheck = null;
     appCheckDebugActive = false;
     return;
   }
 
-  if (typeof self !== 'undefined' && shouldUseDebugToken) {
+  if (typeof self !== 'undefined' && plan.debugMode && plan.debugTokenValue !== null) {
     (
       self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: string | boolean }
-    ).FIREBASE_APPCHECK_DEBUG_TOKEN = explicitDebugToken || true;
+    ).FIREBASE_APPCHECK_DEBUG_TOKEN = plan.debugTokenValue;
     appCheckDebugActive = true;
   } else {
     appCheckDebugActive = false;
   }
 
   try {
-    const provider = siteKey
-      ? new ReCaptchaEnterpriseProvider(siteKey)
-      : new ReCaptchaEnterpriseProvider('debug-local-development-placeholder');
-
     cachedAppCheck = initializeAppCheck(app, {
-      provider,
+      provider: new ReCaptchaEnterpriseProvider(plan.providerSiteKey),
       isTokenAutoRefreshEnabled: true,
     });
   } catch {
@@ -301,10 +444,13 @@ export async function configureFirebaseRuntime(
   const signature = JSON.stringify({
     options,
     siteKey: currentOverrides.appCheckSiteKey || readEnv('VITE_RECAPTCHA_ENTERPRISE_SITE_KEY'),
-    debugToken: currentOverrides.appCheckDebugToken || readEnv('VITE_APPCHECK_DEBUG_TOKEN'),
+    debugToken: readDevDebugToken(currentOverrides),
   });
 
   if (cachedApp && activeConfigSignature === signature) {
+    if (authHydrationPromise) {
+      await authHydrationPromise;
+    }
     return cachedApp;
   }
 
@@ -327,6 +473,8 @@ export async function configureFirebaseRuntime(
   cachedAppCheck = null;
   cachedRemoteConfig = null;
   cachedAuth = null;
+  authHydrated = false;
+  authHydrationPromise = null;
   cachedFirestore = null;
 
   setupAppCheck(cachedApp, currentOverrides);
@@ -335,14 +483,34 @@ export async function configureFirebaseRuntime(
   if (typeof window !== 'undefined') {
     try {
       cachedAuth = getAuth(cachedApp);
+      let resolveInitialAuth: (() => void) | null = null;
+      authHydrationPromise = new Promise<void>((resolve) => {
+        resolveInitialAuth = resolve;
+      });
+      const safetyTimer = window.setTimeout(() => {
+        authHydrated = true;
+        resolveInitialAuth?.();
+        resolveInitialAuth = null;
+      }, 2500);
+
       internalAuthUnsub = onAuthStateChanged(cachedAuth, (user) => {
+        authHydrated = true;
+        if (resolveInitialAuth) {
+          window.clearTimeout(safetyTimer);
+          resolveInitialAuth();
+          resolveInitialAuth = null;
+        }
         const mapped = mapFirebaseUser(user);
         for (const listener of authListeners) {
           listener(mapped);
         }
       });
+
+      await authHydrationPromise;
     } catch {
       cachedAuth = null;
+      authHydrated = true;
+      authHydrationPromise = null;
     }
 
     try {
@@ -350,6 +518,8 @@ export async function configureFirebaseRuntime(
     } catch {
       cachedFirestore = null;
     }
+  } else {
+    authHydrated = true;
   }
 
   return cachedApp;
@@ -423,6 +593,36 @@ export async function signInAnonymouslyToFirebase(): Promise<FirebaseAuthUser> {
   return mapFirebaseUser(cred.user)!;
 }
 
+export async function signInWithEmailPasswordToFirebase(
+  email: string,
+  password: string
+): Promise<FirebaseAuthUser> {
+  const cleanEmail = email.trim();
+  if (!cleanEmail || !password) {
+    throw new Error('Enter both the temporary judge email and password.');
+  }
+
+  const app = cachedApp ?? (await configureFirebaseRuntime());
+  if (!app) {
+    throw new Error('Firebase Web configuration is not initialized for this deployment.');
+  }
+
+  const auth = cachedAuth ?? getAuth(app);
+  cachedAuth = auth;
+
+  try {
+    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+    const mapped = mapFirebaseUser(cred.user)!;
+    if (!isAuthorizedJudgeSession(mapped)) {
+      await signOut(auth).catch(() => undefined);
+      throw new Error('This account is not authorized for judge access on this deployment.');
+    }
+    return mapped;
+  } catch (err) {
+    throw new Error(mapFirebaseAuthErrorMessage(err));
+  }
+}
+
 export async function signInWithGoogleToFirebase(): Promise<FirebaseAuthUser> {
   const app = cachedApp ?? (await configureFirebaseRuntime());
   if (!app) {
@@ -449,6 +649,7 @@ export function getFirebaseEcosystemStatus(): FirebaseEcosystemStatus {
     appCheckDebugMode: appCheckDebugActive,
     remoteConfig: { ...cachedRemoteValues },
     authUser: mapFirebaseUser(cachedAuth?.currentUser ?? null),
+    authReady: cachedAuth ? authHydrated : true,
     firestoreAvailable: Boolean(cachedFirestore),
   };
 }
@@ -463,9 +664,12 @@ export async function syncSanitizedAnalysisToFirestore(analysis: SavedAnalysis):
   }
   if (!cachedFirestore || !cachedAuth) return false;
 
-  // Ensure user has an authenticated session (Anonymous Auth if not yet signed in)
+  // Ensure user has an authenticated session (Anonymous Auth only when judge gate is not active)
   let uid = cachedAuth.currentUser?.uid;
   if (!uid) {
+    if (isJudgeGateRequiredOnWeb()) {
+      throw new Error('Judge authentication is required before syncing to Cloud Firestore.');
+    }
     const anon = await signInAnonymouslyToFirebase();
     uid = anon.uid;
   }
