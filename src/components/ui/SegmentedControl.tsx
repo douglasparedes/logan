@@ -45,7 +45,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      className={`inline-flex items-center p-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] ${
+      className={`inline-flex items-center p-[3px] gap-[2px] rounded-[11px] bg-[var(--bg-well)] border border-[var(--border-subtle)] ${
         fullWidthOnMobile ? 'max-sm:flex max-sm:w-full' : ''
       }`}
     >
@@ -63,12 +63,12 @@ export function SegmentedControl<T extends string>({
             aria-checked={active}
             onClick={() => onChange(opt.value)}
             onKeyDown={(e) => handleKeyDown(e, idx)}
-            className={`min-h-[32px] max-md:min-h-[42px] px-3 py-1 text-xs font-medium rounded-[5px] transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e7c66] dark:focus-visible:ring-[#259d84] cursor-pointer ${
+            className={`min-h-[36px] max-md:min-h-[44px] px-3.5 py-1.5 text-[13px] font-semibold rounded-[8px] transition-colors duration-150 whitespace-nowrap shrink-0 logan-focus-ring cursor-pointer select-none ${
               fullWidthOnMobile ? 'max-sm:flex-1 max-sm:text-center' : ''
             } ${
               active
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-[inset_0_1px_0_var(--surface-highlight),0_0_0_1px_var(--border-strong)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:bg-[var(--bg-elevated)]/60'
             }`}
           >
             {opt.label}

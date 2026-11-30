@@ -11,25 +11,29 @@ export interface AlertProps {
   className?: string;
 }
 
-const STYLES: Record<AlertTone, { border: string; iconColor: string; Icon: typeof Info }> = {
+const STYLES: Record<AlertTone, { container: string; iconColor: string; Icon: typeof Info }> = {
   info: {
-    border: 'border-[var(--border-subtle)] bg-[var(--bg-surface)]',
-    iconColor: 'text-[var(--text-secondary)]',
+    container:
+      'bg-[var(--status-info-soft)] border-[color-mix(in_srgb,var(--status-info)_24%,transparent)]',
+    iconColor: 'text-[var(--status-info)]',
     Icon: Info,
   },
   success: {
-    border: 'border-[#0e7c66]/30 dark:border-[#259d84]/30 bg-[#0e7c66]/[0.05] dark:bg-[#259d84]/[0.07]',
-    iconColor: 'text-[#0e7c66] dark:text-[#259d84]',
+    container:
+      'bg-[var(--status-ok-soft)] border-[color-mix(in_srgb,var(--status-ok)_26%,transparent)]',
+    iconColor: 'text-[var(--status-ok)]',
     Icon: CheckCircle2,
   },
   warning: {
-    border: 'border-amber-500/30 bg-amber-500/[0.06]',
-    iconColor: 'text-amber-600 dark:text-amber-400',
+    container:
+      'bg-[var(--status-warn-soft)] border-[color-mix(in_srgb,var(--status-warn)_26%,transparent)]',
+    iconColor: 'text-[var(--status-warn)]',
     Icon: AlertTriangle,
   },
   error: {
-    border: 'border-red-500/30 bg-red-500/[0.06]',
-    iconColor: 'text-red-600 dark:text-red-400',
+    container:
+      'bg-[var(--status-error-soft)] border-[color-mix(in_srgb,var(--status-error)_26%,transparent)]',
+    iconColor: 'text-[var(--status-error)]',
     Icon: AlertCircle,
   },
 };
@@ -41,11 +45,11 @@ export function Alert({
   action,
   className = '',
 }: AlertProps) {
-  const { border, iconColor, Icon } = STYLES[tone];
+  const { container, iconColor, Icon } = STYLES[tone];
   return (
     <div
       role={tone === 'error' || tone === 'warning' ? 'alert' : 'status'}
-      className={`rounded-md border p-3.5 flex items-start justify-between gap-3 ${border} ${className}`}
+      className={`rounded-[10px] border p-3.5 flex items-start justify-between gap-3 ${container} ${className}`}
     >
       <div className="flex items-start gap-2.5 min-w-0">
         <Icon className={`w-4 h-4 mt-0.5 shrink-0 ${iconColor}`} aria-hidden="true" />

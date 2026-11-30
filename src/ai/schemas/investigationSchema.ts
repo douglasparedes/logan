@@ -23,6 +23,7 @@ import {
   type StructuredDiagnosis,
 } from '../../core/domain/types';
 import { buildEvidenceWorkspace } from '../../processing/evidence/evidenceEngine';
+import { collapseRepetitiveProse } from '../../processing/redaction/redactionEngine';
 import { verifyInvestigationResult } from '../../verification/verificationEngine';
 
 export interface ValidatedModelInvestigationDraft {
@@ -474,8 +475,8 @@ export function structuredDiagnosisToInvestigation(params: {
       observedFacts.push({
         id: `fact_${observedFacts.length + 1}`,
         type: 'observed_fact',
-        title: cause.title,
-        text: cause.explanation,
+        title: collapseRepetitiveProse(cause.title, 180),
+        text: collapseRepetitiveProse(cause.explanation, 520),
         supportingEvidenceIds: supportIds,
         confidence: cause.confidence,
       });
@@ -483,12 +484,12 @@ export function structuredDiagnosisToInvestigation(params: {
       rootCauseHypotheses.push({
         id: `hyp_${rootCauseHypotheses.length + 1}`,
         type: 'hypothesis',
-        title: cause.title,
-        text: cause.explanation,
+        title: collapseRepetitiveProse(cause.title, 180),
+        text: collapseRepetitiveProse(cause.explanation, 520),
         supportingEvidenceIds: supportIds,
         confidence: cause.confidence,
         verificationNote:
-          params.diagnosis.recommendedSteps[0]?.explanation ||
+          collapseRepetitiveProse(params.diagnosis.recommendedSteps[0]?.explanation || '', 360) ||
           'Corroborate against surrounding service logs, configuration, and upstream metrics.',
       });
     }
@@ -498,8 +499,8 @@ export function structuredDiagnosisToInvestigation(params: {
     (step, idx) => ({
       id: `act_${idx + 1}`,
       type: 'recommendation',
-      title: step.title,
-      text: step.explanation,
+      title: collapseRepetitiveProse(step.title, 180),
+      text: collapseRepetitiveProse(step.explanation, 520),
       supportingEvidenceIds: defaultSupportIds,
       priority: step.priority,
     })
@@ -558,9 +559,9 @@ export function structuredDiagnosisToInvestigation(params: {
       id,
       createdAt,
       status,
-      title: params.diagnosis.title,
+      title: collapseRepetitiveProse(params.diagnosis.title, 180),
       severity: params.diagnosis.severity,
-      summary: params.diagnosis.summary,
+      summary: collapseRepetitiveProse(params.diagnosis.summary, 600),
       aiConfidence: highestConfidence,
       observedFacts,
       rootCauseHypotheses,

@@ -281,4 +281,11 @@ test('prepareAiFixPromptShare builds a privacy-safe AI code agent remediation pr
       value: originalNavigator,
     });
   }
+
+  // Secret-Leak Prevention logger hardening guidance must be included when secretFindings exist
+  assert.ok(
+    withExcerpts.content.includes(
+      '## Secret-Leak Prevention (Fix the Logger Leak Alongside the Crash)'
+    )
+  );
 });

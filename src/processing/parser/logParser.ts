@@ -8,21 +8,28 @@ import {
 
 const TIMESTAMP_PATTERNS: RegExp[] = [
   /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/,
+  /\b\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3,6}\b/,
   /\b\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2}(?: [+-]\d{4})?\b/,
   /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\b/,
   /\b\d{2}:\d{2}:\d{2}(?:[.,]\d{3,6})?\b/,
 ];
 
 const LEVEL_REGEX = /\b(FATAL|CRITICAL|ERROR|ERR|WARN|WARNING|INFO|DEBUG|TRACE)\b/i;
+const LOGCAT_THREADTIME_REGEX =
+  /^\s*\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3,6}\s+\d+\s+\d+\s+([FEWIDV])\s+[^\s:]+\s*:/;
+const LOGCAT_BRIEF_REGEX = /^\s*([FEWIDV])\/[^\s(]+(?:\(\s*\d+\))?\s*:/;
 
 const STACK_FRAME_PATTERNS: RegExp[] = [
   /^\s*at\s+[\w.$<>[\]/:-]+\s*\(.*\)$/,
+  /^\s*at\s+[^\r\n]+?\s+in\s+[^\r\n]+?:line\s+\d+\s*$/,
+  /^\s*at\s+[^\s:]+\.rs:\d+(?::\d+)?\s*$/,
   /^\s*at\s+async\s+/,
   /^\s*File\s+"[^"]+",\s+line\s+\d+/,
   /^\s*Caused by:\s+/,
   /^\s*\.\.\.\s+\d+\s+more\s*$/,
   /^\s*Traceback \(most recent call last\):/,
   /^\s*goroutine\s+\d+\s+\[/,
+  /^\s*(?:[\w./-]+\/)?[\w.-]+\.go:\d+(?:\s+\+0x[0-9a-fA-F]+)?\s*$/,
 ];
 
 const EXCEPTION_REGEX =
@@ -97,6 +104,25 @@ function mapRawLevel(token: string): LogLine['level'] {
   return null;
 }
 
+function mapLogcatLetter(letter: string): LogLine['level'] {
+  switch (letter.toUpperCase()) {
+    case 'F':
+      return 'FATAL';
+    case 'E':
+      return 'ERROR';
+    case 'W':
+      return 'WARN';
+    case 'I':
+      return 'INFO';
+    case 'D':
+      return 'DEBUG';
+    case 'V':
+      return 'TRACE';
+    default:
+      return null;
+  }
+}
+
 export function parseLogContent(rawLog: string): {
   lines: LogLine[];
   metadata: LogPreprocessingMetadata;
@@ -127,7 +153,13 @@ export function parseLogContent(rawLog: string): {
     }
 
     const levelMatch = raw.match(LEVEL_REGEX);
-    const level = levelMatch ? mapRawLevel(levelMatch[1]) : null;
+    const logcatMatch =
+      !levelMatch && (raw.match(LOGCAT_THREADTIME_REGEX) || raw.match(LOGCAT_BRIEF_REGEX));
+    const level = levelMatch
+      ? mapRawLevel(levelMatch[1])
+      : logcatMatch
+        ? mapLogcatLetter(logcatMatch[1])
+        : null;
     if (level === 'FATAL' || level === 'ERROR') errorLineCount += 1;
     if (level === 'WARN') warnLineCount += 1;
 

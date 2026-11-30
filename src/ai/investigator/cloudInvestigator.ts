@@ -1093,6 +1093,10 @@ export async function runCloudInvestigationLoop(
     customPatterns: request.customPatterns,
   });
 
+  const finalResult = workspace.comparison
+    ? { ...verifiedResult, comparison: workspace.comparison }
+    : verifiedResult;
+
   return {
     provider: session.provider,
     modelId: actualModelId,
@@ -1101,6 +1105,6 @@ export async function runCloudInvestigationLoop(
     requestedAt,
     elapsedMs,
     ...(hasUsage ? { usageMetadata: aggregatedUsage } : {}),
-    result: verifiedResult,
+    result: finalResult,
   };
 }

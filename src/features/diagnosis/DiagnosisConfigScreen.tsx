@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
-  AlertCircle,
   ArrowLeft,
   ChevronDown,
   ChevronUp,
   Cloud,
   Cpu,
   Download,
+  GitBranch,
   Lock,
   ShieldCheck,
   Sparkles,
@@ -28,6 +28,8 @@ import {
 import { Alert } from '../../components/feedback/Alert';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { KeyValueRow } from '../../components/ui/KeyValueRow';
+import { SectionHeader } from '../../components/ui/SectionHeader';
 
 interface DiagnosisConfigScreenProps {
   selectedMode: InferenceMode;
@@ -78,8 +80,9 @@ export function DiagnosisConfigScreen({
   const [isPreparing, setIsPreparing] = useState(false);
 
   const isLocalOnly = selectedMode === InferenceMode.LOCAL_ONLY;
-  const isCloudMode =
-    selectedMode === InferenceMode.CLOUD_ONLY || selectedMode === InferenceMode.HYBRID_ALLOWED;
+  const isHybrid = selectedMode === InferenceMode.HYBRID_ALLOWED;
+  const isStrictCloud = selectedMode === InferenceMode.CLOUD_ONLY;
+  const isCloudMode = isStrictCloud || isHybrid;
 
   const nanoAvailable = runtimeStatus?.availability === RuntimeAvailabilityStatus.AVAILABLE;
   const nanoDownloadable =
@@ -97,7 +100,8 @@ export function DiagnosisConfigScreen({
     runtimeStatus?.remoteModelName ||
     DEFAULT_REMOTE_AI_CONFIG.cloudModelName;
 
-  const cloudBackendReady = Boolean(runtimeStatus?.hybridAvailable || hasGeminiApiKey);
+  const firebaseHybridConfigured = Boolean(runtimeStatus?.hybridAvailable);
+  const cloudBackendReady = Boolean(firebaseHybridConfigured || hasGeminiApiKey);
   const primaryDisabled =
     isCloudMode && (!cloudFallbackPermitted || !explicitCloudConsent || !cloudBackendReady);
 
@@ -129,6 +133,12 @@ export function DiagnosisConfigScreen({
       ? 'Gemma 3 1B · On-device'
       : 'Offline deterministic';
 
+  const hybridBadge = firebaseHybridConfigured
+    ? 'PREFER_ON_DEVICE · Hybrid'
+    : cloudBackendReady
+      ? `API Key · ${activeCloudModel}`
+      : 'Firebase AI Logic';
+
   const cloudBadge = cloudBackendReady
     ? `ONLY_IN_CLOUD · ${activeCloudModel}`
     : 'AI setup required';
@@ -144,9 +154,9 @@ export function DiagnosisConfigScreen({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="max-w-3xl space-y-6">
       <div className="space-y-1">
-        <h1 className="font-display text-xl sm:text-2xl font-semibold">
+        <h1 className="font-display text-xl sm:text-2xl font-semibold text-[var(--text-primary)]">
           Choose investigation mode
         </h1>
         <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
@@ -157,6 +167,7 @@ export function DiagnosisConfigScreen({
         </p>
       </div>
 
+      {/* Mode Selection Cards: Local = Teal, Cloud = Blue */}
       <div role="radiogroup" aria-label="Investigation mode" className="space-y-3">
         {/* Mode A: Private Local Investigation */}
         <button
@@ -164,29 +175,29 @@ export function DiagnosisConfigScreen({
           role="radio"
           aria-checked={isLocalOnly}
           onClick={() => onSelectMode(InferenceMode.LOCAL_ONLY)}
-          className={`w-full text-left p-4 rounded-md border transition-colors cursor-pointer flex items-start gap-3.5 ${
+          className={`w-full text-left p-4 rounded-[12px] border transition-colors cursor-pointer flex items-start gap-3.5 logan-focus-ring shadow-[inset_0_1px_0_var(--surface-highlight)] ${
             isLocalOnly
-              ? 'border-[#0e7c66] dark:border-[#259d84] bg-[#0e7c66]/[0.05] dark:bg-[#259d84]/[0.07]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]/40'
+              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]/50 active:bg-[var(--bg-elevated)]'
           }`}
         >
           <span
             aria-hidden="true"
-            className={`mt-1 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+            className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
               isLocalOnly
-                ? 'border-[#0e7c66] dark:border-[#259d84]'
+                ? 'border-[var(--accent-primary)]'
                 : 'border-[var(--border-strong)]'
             }`}
           >
             {isLocalOnly && (
-              <span className="w-2 h-2 rounded-full bg-[#0e7c66] dark:bg-[#259d84]" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-primary)]" />
             )}
           </span>
           <div className="space-y-1.5 min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2">
                 <Lock
-                  className="w-4 h-4 text-[#0e7c66] dark:text-[#259d84] shrink-0"
+                  className="w-4 h-4 text-[var(--accent-primary)] shrink-0"
                   aria-hidden="true"
                 />
                 <span className="text-sm font-semibold text-[var(--text-primary)]">
@@ -201,47 +212,92 @@ export function DiagnosisConfigScreen({
           </div>
         </button>
 
-        {/* Mode B: Deep Cloud Investigation */}
+        {/* Mode B: Firebase AI Logic Hybrid Inference (PREFER_ON_DEVICE) */}
         <button
           type="button"
           role="radio"
-          aria-checked={isCloudMode}
-          onClick={() => onSelectMode(InferenceMode.CLOUD_ONLY)}
-          className={`w-full text-left p-4 rounded-md border transition-colors cursor-pointer flex items-start gap-3.5 ${
-            isCloudMode
-              ? 'border-[#0e7c66] dark:border-[#259d84] bg-[#0e7c66]/[0.05] dark:bg-[#259d84]/[0.07]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]/40'
+          aria-checked={isHybrid}
+          onClick={() => onSelectMode(InferenceMode.HYBRID_ALLOWED)}
+          className={`w-full text-left p-4 rounded-[12px] border transition-colors cursor-pointer flex items-start gap-3.5 logan-focus-ring shadow-[inset_0_1px_0_var(--surface-highlight)] ${
+            isHybrid
+              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]/50 active:bg-[var(--bg-elevated)]'
           }`}
         >
           <span
             aria-hidden="true"
-            className={`mt-1 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-              isCloudMode
-                ? 'border-[#0e7c66] dark:border-[#259d84]'
+            className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+              isHybrid
+                ? 'border-[var(--accent-primary)]'
                 : 'border-[var(--border-strong)]'
             }`}
           >
-            {isCloudMode && (
-              <span className="w-2 h-2 rounded-full bg-[#0e7c66] dark:bg-[#259d84]" />
+            {isHybrid && (
+              <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-primary)]" />
             )}
           </span>
           <div className="space-y-1.5 min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2">
+                <GitBranch
+                  className="w-4 h-4 text-[var(--accent-primary)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
+                  Firebase AI Logic hybrid inference
+                </span>
+              </div>
+              <Badge tone={firebaseHybridConfigured ? 'accent' : 'neutral'} mono>
+                {hybridBadge}
+              </Badge>
+            </div>
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+              Uses Firebase AI Logic <span className="font-mono">PREFER_ON_DEVICE</span>: executes on-device Gemini Nano first when available, and seamlessly falls back to App Check–protected cloud Gemini on sanitized logs when local Nano is unavailable.
+            </p>
+          </div>
+        </button>
+
+        {/* Mode C: Deep Cloud Investigation (ONLY_IN_CLOUD) */}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={isStrictCloud}
+          onClick={() => onSelectMode(InferenceMode.CLOUD_ONLY)}
+          className={`w-full text-left p-4 rounded-[12px] border transition-colors cursor-pointer flex items-start gap-3.5 logan-focus-ring shadow-[inset_0_1px_0_var(--surface-highlight)] ${
+            isStrictCloud
+              ? 'border-[var(--status-info)] bg-[var(--status-info-soft)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]/50 active:bg-[var(--bg-elevated)]'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+              isStrictCloud
+                ? 'border-[var(--status-info)]'
+                : 'border-[var(--border-strong)]'
+            }`}
+          >
+            {isStrictCloud && (
+              <span className="w-2.5 h-2.5 rounded-full bg-[var(--status-info)]" />
+            )}
+          </span>
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
                 <Cloud
-                  className="w-4 h-4 text-[var(--text-secondary)] shrink-0"
+                  className="w-4 h-4 text-[var(--status-info)] shrink-0"
                   aria-hidden="true"
                 />
                 <span className="text-sm font-semibold text-[var(--text-primary)]">
                   Deep cloud investigation
                 </span>
               </div>
-              <Badge tone="neutral" mono>
+              <Badge tone={cloudBackendReady ? 'info' : 'warning'} mono>
                 {cloudBadge}
               </Badge>
             </div>
             <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-              Multi-step evidence investigator using controlled read-only tools (search, bounded line reads, stack trace &amp; correlation checks) on sanitized data only, verified by deterministic local code.
+              Multi-step evidence investigator (<span className="font-mono">ONLY_IN_CLOUD</span>) using controlled read-only tools (search, bounded line reads, stack trace &amp; correlation checks) on sanitized data only, verified by deterministic local code.
             </p>
           </div>
         </button>
@@ -249,13 +305,13 @@ export function DiagnosisConfigScreen({
 
       {/* Local Runtime Readiness & Preparation Details */}
       {isLocalOnly && (
-        <div className="surface-card p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-              <Cpu className="w-3.5 h-3.5 text-[#0e7c66] dark:text-[#259d84]" aria-hidden="true" />
-              <span>Local runtime readiness</span>
+        <section aria-label="Local runtime readiness" className="surface-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-[var(--accent-primary)] shrink-0" aria-hidden="true" />
+              <span className="logan-section-label">Local runtime readiness</span>
             </div>
-            <span className="font-mono text-[var(--text-muted)]">
+            <span className="font-mono text-xs text-[var(--text-muted)]">
               {nanoAvailable || gemmaFallbackReady
                 ? `${runtimeStatus?.modelName || 'on-device'}${
                     runtimeStatus?.warmedUp ? ' · warmed up' : ' · ready'
@@ -264,7 +320,7 @@ export function DiagnosisConfigScreen({
             </span>
           </div>
 
-          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+          <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-relaxed">
             {runtimeStatus?.statusMessage ||
               'Local mode enforces strict ONLY_ON_DEVICE execution and never uploads data.'}
           </p>
@@ -276,9 +332,12 @@ export function DiagnosisConfigScreen({
                   size="sm"
                   variant="secondary"
                   disabled={isPreparing || nanoDownloading}
+                  loading={isPreparing || nanoDownloading}
                   onClick={handlePrepareLocal}
                 >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  {!isPreparing && !nanoDownloading && (
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
                   <span>
                     {nanoDownloading
                       ? `Downloading${downloadProgress !== null ? ` (${downloadProgress}%)` : '...'}`
@@ -294,46 +353,45 @@ export function DiagnosisConfigScreen({
               </Button>
             </div>
           )}
-        </div>
+        </section>
       )}
 
-      {/* Cloud Consent, Sanitized Payload Inspection & Privacy Gates */}
+      {/* Cloud Consent, Model Tier, Sanitized Payload Inspection & Privacy Gates */}
       {isCloudMode && (
-        <div className="surface-card p-4 space-y-3.5">
+        <div className="surface-card p-4 space-y-4">
           {!cloudFallbackPermitted ? (
-            <div className="space-y-3">
-              <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-700 dark:text-amber-400">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span className="leading-relaxed">
+            <Alert tone="warning" title="Cloud permission disabled">
+              <div className="space-y-3">
+                <p>
                   Outbound cloud permission is currently disabled in Privacy settings. Enable it in Settings or AI Setup, or run Private local investigation.
-                </span>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" size="sm" onClick={onOpenSettings}>
+                    Open Privacy settings
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={onOpenAiSetup}>
+                    AI runtime options
+                  </Button>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" size="sm" onClick={onOpenSettings}>
-                  Open Privacy settings
-                </Button>
-                <Button variant="ghost" size="sm" onClick={onOpenAiSetup}>
-                  AI runtime options
-                </Button>
-              </div>
-            </div>
+            </Alert>
           ) : (
             <>
               {/* Cloud Reasoning Depth / Model Tier Selector (Hydrogen vs Carbon) */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="text-xs font-semibold text-[var(--text-primary)]">
-                    Cloud investigator model
-                  </span>
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    Manual selection · never auto-escalates
-                  </span>
-                </div>
+              <div className="space-y-2.5">
+                <SectionHeader
+                  title="Cloud investigator model"
+                  right={
+                    <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                      Manual selection · never auto-escalates
+                    </span>
+                  }
+                />
 
                 <div
                   role="radiogroup"
                   aria-label="Cloud investigator model"
-                  className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
                 >
                   {CLOUD_INVESTIGATOR_MODELS.map((option) => {
                     const isSelectedModel = activeCloudModel === option.id;
@@ -352,30 +410,30 @@ export function DiagnosisConfigScreen({
                             }
                           }
                         }}
-                        className={`min-h-[48px] text-left p-3 rounded-md border transition-colors cursor-pointer space-y-1 ${
+                        className={`min-h-[52px] text-left p-3.5 rounded-[10px] border transition-colors cursor-pointer space-y-1.5 logan-focus-ring ${
                           isSelectedModel
-                            ? 'border-[#0e7c66] dark:border-[#259d84] bg-[#0e7c66]/[0.06] dark:bg-[#259d84]/[0.09]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)]/50'
+                            ? 'border-[var(--status-info)] bg-[var(--status-info-soft)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-well)] hover:bg-[var(--bg-elevated)]/60 active:bg-[var(--bg-elevated)]'
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                          <span className="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
                             {isCarbonOption && (
                               <Sparkles
-                                className="w-3.5 h-3.5 text-[#0e7c66] dark:text-[#259d84] shrink-0"
+                                className="w-3.5 h-3.5 text-[var(--status-info)] shrink-0"
                                 aria-hidden="true"
                               />
                             )}
                             <span>{option.title}</span>
                           </span>
-                          <Badge tone={isCarbonOption && isSelectedModel ? 'accent' : 'neutral'}>
+                          <Badge tone={isSelectedModel ? 'info' : 'neutral'}>
                             {option.tierLabel}
                           </Badge>
                         </div>
                         <div className="font-mono text-[11px] text-[var(--text-muted)]">
                           {option.id}
                         </div>
-                        <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                           {option.description}
                         </p>
                       </button>
@@ -385,7 +443,7 @@ export function DiagnosisConfigScreen({
 
                 {activeCloudModel !== CLOUD_MODEL_HYDROGEN &&
                   activeCloudModel !== CLOUD_MODEL_CARBON && (
-                    <div className="flex items-center justify-between gap-2 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between gap-2 rounded-[9px] bg-[var(--bg-well)] border border-[var(--border-subtle)] px-3 py-2 text-xs">
                       <span className="text-[var(--text-secondary)]">
                         Custom model ID active:{' '}
                         <strong className="font-mono text-[var(--text-primary)]">
@@ -395,7 +453,7 @@ export function DiagnosisConfigScreen({
                       <button
                         type="button"
                         onClick={() => onSelectCloudModel?.(CLOUD_MODEL_HYDROGEN)}
-                        className="text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:underline cursor-pointer"
+                        className="text-xs font-medium text-[var(--accent-primary)] hover:underline cursor-pointer logan-focus-ring rounded px-1"
                       >
                         Use Hydrogen
                       </button>
@@ -405,7 +463,7 @@ export function DiagnosisConfigScreen({
 
               {!cloudBackendReady && (
                 <Alert tone="warning" title="Cloud provider not configured">
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     <p>
                       Connect Firebase AI Logic (with App Check) or save a Gemini API key in AI Setup before starting Deep Cloud Investigation.
                     </p>
@@ -431,50 +489,77 @@ export function DiagnosisConfigScreen({
                 </Alert>
               )}
 
-              {/* Outbound Sanitized Data Preview */}
-              <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
+              {/* Outbound Sanitized Data Summary & Collapsible Preview */}
+              <div className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-well)] overflow-hidden">
+                <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                  <KeyValueRow
+                    label="Source"
+                    value={`${sourceName || 'pasted-log.txt'} (sanitized)`}
+                    mono
+                  />
+                  <KeyValueRow
+                    label="Initial payload"
+                    value={`${outboundPreviewText.length.toLocaleString()} chars`}
+                    mono
+                  />
+                  <KeyValueRow
+                    label="Masked values"
+                    value={
+                      restoredCount > 0
+                        ? `${activeRedactionCount + restoredCount} (incl. ${restoredCount} re-masked)`
+                        : String(activeRedactionCount)
+                    }
+                    mono
+                  />
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setShowOutboundPreview((v) => !v)}
                   aria-expanded={showOutboundPreview}
-                  className="w-full min-h-[44px] px-3 py-2 flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/50 cursor-pointer transition-colors"
+                  className="w-full min-h-[44px] px-3.5 py-2 flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/50 active:bg-[var(--bg-elevated)] logan-focus-ring cursor-pointer transition-colors"
                 >
-                  <span className="flex items-center gap-1.5">
+                  <span className="flex items-center gap-2">
                     <ShieldCheck
-                      className="w-3.5 h-3.5 text-[#0e7c66] dark:text-[#259d84] shrink-0"
+                      className="w-4 h-4 text-[var(--accent-primary)] shrink-0"
                       aria-hidden="true"
                     />
                     <span>Inspect sanitized evidence summary to be sent</span>
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                  <span className="inline-flex items-center gap-1 text-[var(--text-muted)] shrink-0">
                     <span>{showOutboundPreview ? 'Hide' : 'Preview'}</span>
                     {showOutboundPreview ? (
-                      <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                      <ChevronUp className="w-4 h-4" aria-hidden="true" />
                     ) : (
-                      <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      <ChevronDown className="w-4 h-4" aria-hidden="true" />
                     )}
                   </span>
                 </button>
 
                 {showOutboundPreview && (
-                  <div className="border-t border-[var(--border-subtle)] p-3 space-y-2">
+                  <div className="border-t border-[var(--border-subtle)] p-3.5 space-y-2">
                     <p className="text-[11px] text-[var(--text-muted)]">
                       Initial triage payload + read-only tool access are restricted strictly to
-                      sanitized lines of <span className="font-mono">{sourceName || 'pasted-log.txt'}</span>.
+                      sanitized lines of{' '}
+                      <span className="font-mono text-[var(--text-secondary)]">
+                        {sourceName || 'pasted-log.txt'}
+                      </span>
+                      .
                     </p>
-                    <pre className="font-mono text-[11px] leading-relaxed text-[var(--text-primary)] max-h-[210px] overflow-auto whitespace-pre-wrap break-words log-scroll">
+                    <pre className="font-mono text-[11.5px] leading-[1.6] text-[var(--text-primary)] max-h-[220px] overflow-auto whitespace-pre-wrap break-words log-scroll">
                       {outboundPreviewText}
                     </pre>
                   </div>
                 )}
               </div>
 
+              {/* Explicit Per-Run Consent Gate */}
               <label className="flex items-start gap-3 py-1 cursor-pointer min-h-[44px]">
                 <input
                   type="checkbox"
                   checked={explicitCloudConsent}
                   onChange={(e) => onToggleCloudConsent(e.target.checked)}
-                  className="mt-0.5 w-5 h-5 rounded accent-[#0e7c66] dark:accent-[#259d84] shrink-0"
+                  className="mt-0.5 w-5 h-5 rounded accent-[var(--accent-primary)] shrink-0 cursor-pointer"
                 />
                 <span className="text-xs sm:text-sm text-[var(--text-primary)] leading-relaxed">
                   I have reviewed the redactions and confirm sending only the approved sanitized
@@ -487,42 +572,48 @@ export function DiagnosisConfigScreen({
         </div>
       )}
 
-      {/* Desktop action footer */}
-      <div className="hidden md:flex items-center justify-between gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
+      {/* Desktop action footer (>= 1024px) */}
+      <div className="hidden lg:flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-subtle)]">
         <Button variant="secondary" size="md" onClick={onBackToReview}>
-          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           <span>Back to review</span>
         </Button>
-        <Button size="md" disabled={primaryDisabled} onClick={onRunAnalysis}>
+        <Button size="lg" disabled={primaryDisabled} onClick={onRunAnalysis}>
           <span>
             {isLocalOnly
               ? nanoAvailable || gemmaFallbackReady
                 ? 'Investigate privately on device'
                 : 'Run offline deterministic triage'
-              : isCarbonDeepModel(activeCloudModel)
-                ? 'Start deep Carbon investigation'
-                : 'Start cloud investigation'}
+              : isHybrid
+                ? 'Start Firebase hybrid inference'
+                : isCarbonDeepModel(activeCloudModel)
+                  ? 'Start deep Carbon investigation'
+                  : 'Start cloud investigation'}
           </span>
         </Button>
       </div>
 
-      {/* Mobile sticky bottom action bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 pt-2.5 pb-[calc(0.625rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))] flex items-center gap-2">
-        <Button variant="secondary" size="md" onClick={onBackToReview}>
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          <span>Back</span>
-        </Button>
-        <Button size="md" disabled={primaryDisabled} onClick={onRunAnalysis} className="flex-1">
-          <span>
-            {isLocalOnly
-              ? nanoAvailable || gemmaFallbackReady
-                ? 'Investigate locally'
-                : 'Run offline triage'
-              : isCarbonDeepModel(activeCloudModel)
-                ? 'Start Carbon investigation'
-                : 'Start cloud investigation'}
-          </span>
-        </Button>
+      {/* Mobile & Tablet sticky bottom action bar (< 1024px) */}
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 sm:px-6 pt-2.5 pb-[calc(0.625rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))]">
+        <div className="max-w-2xl mx-auto flex items-center gap-2">
+          <Button variant="secondary" size="md" onClick={onBackToReview}>
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            <span>Back</span>
+          </Button>
+          <Button size="lg" disabled={primaryDisabled} onClick={onRunAnalysis} className="flex-1">
+            <span>
+              {isLocalOnly
+                ? nanoAvailable || gemmaFallbackReady
+                  ? 'Investigate locally'
+                  : 'Run offline triage'
+                : isHybrid
+                  ? 'Start hybrid inference'
+                  : isCarbonDeepModel(activeCloudModel)
+                    ? 'Start Carbon investigation'
+                    : 'Start cloud investigation'}
+            </span>
+          </Button>
+        </div>
       </div>
     </div>
   );

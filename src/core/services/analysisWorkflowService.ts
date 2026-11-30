@@ -3,6 +3,7 @@ import {
   InferenceSource,
   type AnalysisResult,
   type AppSettings,
+  type CustomRedactionPattern,
   type RedactionRecord,
   type RedactionResult,
   type SavedAnalysis,
@@ -14,7 +15,10 @@ import {
   addManualRedactionFindings,
   applyRedactions,
   buildCloudSafeLog,
+  redactionRecordsToSecretFindings,
+  sanitizeGeneratedText,
   sanitizeSourceName,
+  sanitizeStructuredDiagnosis,
 } from '../../processing';
 
 export function updateFindingAndRecompute(
@@ -45,6 +49,7 @@ export function buildSavedAnalysisBundle(params: {
   sourceName?: string;
   rawLog: string;
   findings: SecretFinding[];
+  customPatterns?: CustomRedactionPattern[];
   redactionResult: RedactionResult;
   activeResult: AnalysisResult;
   userQuestion: string;
@@ -52,20 +57,33 @@ export function buildSavedAnalysisBundle(params: {
 }): { saved: SavedAnalysis; redactionRecords: RedactionRecord[] } {
   const now = params.createdAt || new Date().toISOString();
   const id = params.existingId || `an_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const customPatterns = params.customPatterns ?? [];
 
-  // Ensure stored sanitizedLog never contains unapproved raw secrets even if inspected locally
-  const safeSanitizedLog = buildCloudSafeLog(params.rawLog, params.findings);
+  // Ensure stored sanitizedLog never contains unapproved raw secrets even if restored locally
+  const rawCloudSafe = params.rawLog
+    ? buildCloudSafeLog(params.rawLog, params.findings)
+    : params.redactionResult.sanitizedLog;
+  const safeSanitizedLog = sanitizeGeneratedText(
+    rawCloudSafe,
+    params.findings,
+    customPatterns
+  ).sanitizedText;
   const cleanSourceName = sanitizeSourceName(
     params.sourceName || params.activeResult.sourceName
   );
+  const safeDiagnosis = sanitizeStructuredDiagnosis(
+    params.activeResult.diagnosis,
+    params.findings,
+    customPatterns
+  );
 
-  // Ensure persisted investigation carries zero raw secrets
-  const investigation =
+  // Ensure persisted investigation carries zero raw secrets (including locally restored items)
+  const rawInv =
     params.activeResult.investigation ??
     structuredDiagnosisToInvestigation({
       id,
       createdAt: now,
-      diagnosis: params.activeResult.diagnosis,
+      diagnosis: safeDiagnosis,
       sanitizedLog: safeSanitizedLog,
       sourceName: cleanSourceName,
       inferenceSource: params.activeResult.inferenceSource,
@@ -75,25 +93,63 @@ export function buildSavedAnalysisBundle(params: {
       elapsedMs: params.activeResult.elapsedMs,
       caveatNotice: params.activeResult.caveatNotice,
       secretFindings: params.findings,
+      customPatterns,
     });
+
+  const scrubText = (val: string): string =>
+    sanitizeGeneratedText(val, params.findings, customPatterns).sanitizedText;
+
+  const investigation = {
+    ...rawInv,
+    title: scrubText(rawInv.title),
+    summary: scrubText(rawInv.summary),
+    observedFacts: rawInv.observedFacts.map((c) => ({
+      ...c,
+      ...(c.title ? { title: scrubText(c.title) } : {}),
+      text: scrubText(c.text),
+      ...(c.verificationNote ? { verificationNote: scrubText(c.verificationNote) } : {}),
+    })),
+    rootCauseHypotheses: rawInv.rootCauseHypotheses.map((c) => ({
+      ...c,
+      ...(c.title ? { title: scrubText(c.title) } : {}),
+      text: scrubText(c.text),
+      ...(c.verificationNote ? { verificationNote: scrubText(c.verificationNote) } : {}),
+    })),
+    recommendedActions: rawInv.recommendedActions.map((c) => ({
+      ...c,
+      ...(c.title ? { title: scrubText(c.title) } : {}),
+      text: scrubText(c.text),
+      ...(c.verificationNote ? { verificationNote: scrubText(c.verificationNote) } : {}),
+    })),
+    evidence: rawInv.evidence.map((ev) => ({
+      ...ev,
+      excerpt: scrubText(ev.excerpt),
+    })),
+    missingContext: rawInv.missingContext.map(scrubText),
+    caveats: rawInv.caveats.map(scrubText),
+  };
+
+  const nonFalsePositiveCount = params.findings.filter((f) => !f.isFalsePositive).length;
 
   const saved: SavedAnalysis = {
     id,
-    title: params.activeResult.diagnosis.title,
+    title: safeDiagnosis.title,
     sourceName: cleanSourceName,
     originalLog: params.saveOriginalLogsLocally ? params.rawLog : undefined,
     sanitizedLog: safeSanitizedLog,
-    diagnosis: params.activeResult.diagnosis,
+    diagnosis: safeDiagnosis,
     investigation,
-    severity: params.activeResult.diagnosis.severity,
-    category: params.activeResult.diagnosis.category,
+    severity: safeDiagnosis.severity,
+    category: safeDiagnosis.category,
     inferenceSource: params.activeResult.inferenceSource,
     localEngine: params.activeResult.localEngine,
     modeUsed: params.activeResult.modeUsed,
     modelName: params.activeResult.modelName,
     elapsedMs: params.activeResult.elapsedMs,
-    redactionCount: params.redactionResult.activeRedactionCount,
-    userQuestion: params.userQuestion.trim() || undefined,
+    redactionCount: Math.max(params.redactionResult.activeRedactionCount, nonFalsePositiveCount),
+    userQuestion: params.userQuestion.trim()
+      ? scrubText(params.userQuestion.trim())
+      : undefined,
     createdAt: now,
     updatedAt: new Date().toISOString(),
   };
@@ -118,11 +174,13 @@ export function hydrateSavedAnalysisRecord(
 ): {
   resolved: SavedAnalysis;
   redactions: RedactionRecord[];
+  reconstructedFindings: SecretFinding[];
   redactionResult: RedactionResult;
   result: AnalysisResult;
 } {
   const resolved = fullRecord?.analysis ?? fallback;
   const redactions = fullRecord?.redactions ?? [];
+  const reconstructedFindings = redactionRecordsToSecretFindings(redactions);
 
   const redactionResult: RedactionResult = {
     sanitizedLog: resolved.sanitizedLog,
@@ -151,6 +209,7 @@ export function hydrateSavedAnalysisRecord(
       modeUsed,
       modelName: resolved.modelName,
       elapsedMs: resolved.elapsedMs,
+      secretFindings: reconstructedFindings,
     });
 
   const result: AnalysisResult = {
@@ -166,7 +225,7 @@ export function hydrateSavedAnalysisRecord(
     caveatNotice: null,
   };
 
-  return { resolved, redactions, redactionResult, result };
+  return { resolved, redactions, reconstructedFindings, redactionResult, result };
 }
 
 export async function mergePulledCloudHistory(params: {

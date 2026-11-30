@@ -12,10 +12,12 @@ export function LoadingState({ title, subtitle }: LoadingStateProps) {
       aria-live="polite"
       className="py-12 px-4 flex flex-col items-center justify-center text-center space-y-3"
     >
-      <Loader2
-        className="w-5 h-5 text-[#0e7c66] dark:text-[#259d84] animate-spin"
-        aria-hidden="true"
-      />
+      <div className="w-10 h-10 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center">
+        <Loader2
+          className="w-5 h-5 text-[var(--accent-primary)] animate-spin motion-reduce:animate-none"
+          aria-hidden="true"
+        />
+      </div>
       <div className="space-y-1 max-w-sm">
         <div className="text-sm font-medium text-[var(--text-primary)]">{title}</div>
         {subtitle && (

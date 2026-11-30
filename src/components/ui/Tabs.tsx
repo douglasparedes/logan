@@ -49,7 +49,7 @@ export function Tabs<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="flex items-center gap-1 border-b border-[var(--border-subtle)] overflow-x-auto no-scrollbar"
+      className="flex items-center p-[3px] gap-1 rounded-[11px] bg-[var(--bg-well)] border border-[var(--border-subtle)] overflow-x-auto no-scrollbar"
     >
       {options.map((opt, idx) => {
         const active = opt.value === value;
@@ -67,15 +67,21 @@ export function Tabs<T extends string>({
             aria-controls={`${idPrefix}-panel-${opt.value}`}
             onClick={() => onChange(opt.value)}
             onKeyDown={(e) => handleKeyDown(e, idx)}
-            className={`min-h-[44px] md:min-h-[38px] px-3 py-2 text-xs sm:text-[13px] font-medium border-b-2 -mb-px whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0e7c66] dark:focus-visible:ring-[#259d84] cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${
+            className={`flex-1 min-w-0 min-h-[44px] md:min-h-[38px] px-2 sm:px-3 py-1.5 rounded-[8px] text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-colors logan-focus-ring cursor-pointer inline-flex items-center justify-center gap-1.5 select-none ${
               active
-                ? 'border-[#0e7c66] dark:border-[#259d84] text-[var(--text-primary)]'
-                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-[inset_0_1px_0_var(--surface-highlight),0_0_0_1px_var(--border-strong)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:bg-[var(--bg-elevated)]/60'
             }`}
           >
             <span>{opt.label}</span>
             {typeof opt.count === 'number' && (
-              <span className="px-1.5 py-0.2 rounded bg-[var(--bg-elevated)] font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+              <span
+                className={`px-1.5 py-0.5 rounded-[5px] font-mono text-[11px] tabular-nums leading-none ${
+                  active
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
+                }`}
+              >
                 {opt.count}
               </span>
             )}

@@ -1,14 +1,42 @@
-import type { AnalysisResult, SavedAnalysis } from '../domain/types';
+import type {
+  AnalysisResult,
+  CustomRedactionPattern,
+  SavedAnalysis,
+  SecretFinding,
+} from '../domain/types';
 import { formatInferenceSource } from '../../components/ui/SeverityLabel';
+import {
+  sanitizeGeneratedText,
+  sanitizeStructuredDiagnosis,
+} from '../../processing/redaction/redactionEngine';
 
 export function formatDiagnosisAsMarkdown(params: {
   title: string;
   sanitizedLog: string;
   result: AnalysisResult;
   createdAt?: string;
+  secretFindings?: SecretFinding[];
+  customPatterns?: CustomRedactionPattern[];
 }): string {
-  const { title, sanitizedLog, result, createdAt } = params;
-  const { diagnosis } = result;
+  const {
+    title,
+    sanitizedLog,
+    result,
+    createdAt,
+    secretFindings = [],
+    customPatterns = [],
+  } = params;
+  const diagnosis = sanitizeStructuredDiagnosis(
+    result.diagnosis,
+    secretFindings,
+    customPatterns
+  );
+  const cleanTitle = sanitizeGeneratedText(title, secretFindings, customPatterns).sanitizedText;
+  const cleanLog = sanitizeGeneratedText(
+    sanitizedLog,
+    secretFindings,
+    customPatterns
+  ).sanitizedText;
   const sourceLabel = formatInferenceSource(
     result.inferenceSource,
     result.localEngine,
@@ -16,7 +44,7 @@ export function formatDiagnosisAsMarkdown(params: {
   );
 
   const lines: string[] = [
-    `# ${title}`,
+    `# ${cleanTitle}`,
     '',
     `- **Severity:** ${diagnosis.severity}`,
     `- **Category:** ${diagnosis.category}`,
@@ -59,7 +87,7 @@ export function formatDiagnosisAsMarkdown(params: {
     '',
     '## Sanitized Log',
     '```',
-    sanitizedLog,
+    cleanLog,
     '```',
   ];
   return lines.join('\n');
@@ -70,33 +98,55 @@ export function buildSanitizedExportPayload(params: {
   sanitizedLog: string;
   result: AnalysisResult;
   createdAt?: string;
+  secretFindings?: SecretFinding[];
+  customPatterns?: CustomRedactionPattern[];
 }): string {
+  const { secretFindings = [], customPatterns = [] } = params;
+  const cleanTitle = sanitizeGeneratedText(
+    params.title,
+    secretFindings,
+    customPatterns
+  ).sanitizedText;
+  const cleanLog = sanitizeGeneratedText(
+    params.sanitizedLog,
+    secretFindings,
+    customPatterns
+  ).sanitizedText;
+  const cleanDiagnosis = sanitizeStructuredDiagnosis(
+    params.result.diagnosis,
+    secretFindings,
+    customPatterns
+  );
+
   // Never includes originalLog or unredacted values
   return JSON.stringify(
     {
       exportedBy: 'logan',
       exportedAt: new Date().toISOString(),
       createdAt: params.createdAt || new Date().toISOString(),
-      title: params.title,
+      title: cleanTitle,
       inferenceSource: params.result.inferenceSource,
       localEngine: params.result.localEngine ?? null,
       modeUsed: params.result.modeUsed,
       modelName: params.result.modelName,
       elapsedMs: params.result.elapsedMs,
       isSampleData: params.result.isSampleData,
-      diagnosis: params.result.diagnosis,
+      diagnosis: cleanDiagnosis,
       investigation: params.result.investigation ?? null,
-      sanitizedLog: params.sanitizedLog,
+      sanitizedLog: cleanLog,
     },
     null,
     2
   );
 }
 
-export function buildAllSanitizedHistoryExport(analyses: SavedAnalysis[]): string {
+export function buildAllSanitizedHistoryExport(
+  analyses: SavedAnalysis[],
+  customPatterns: CustomRedactionPattern[] = []
+): string {
   const sanitizedRecords = analyses.map((a) => ({
     id: a.id,
-    title: a.title,
+    title: sanitizeGeneratedText(a.title, [], customPatterns).sanitizedText,
     severity: a.severity,
     category: a.category,
     inferenceSource: a.inferenceSource,
@@ -105,8 +155,8 @@ export function buildAllSanitizedHistoryExport(analyses: SavedAnalysis[]): strin
     elapsedMs: a.elapsedMs,
     redactionCount: a.redactionCount,
     createdAt: a.createdAt,
-    diagnosis: a.diagnosis,
-    sanitizedLog: a.sanitizedLog,
+    diagnosis: sanitizeStructuredDiagnosis(a.diagnosis, [], customPatterns),
+    sanitizedLog: sanitizeGeneratedText(a.sanitizedLog, [], customPatterns).sanitizedText,
   }));
 
   return JSON.stringify(

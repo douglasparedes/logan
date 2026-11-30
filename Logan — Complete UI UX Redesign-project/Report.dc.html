@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Investigation report</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./logan.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="lg scr">
+  <div class="top" style="min-height:64px">
+    <a class="ibtn" href="Main.dc.html" aria-label="Back"><i class="ic i-cl" aria-hidden="true"></i></a>
+    <span class="sev crit">Critical</span><span class="bd">Database</span>
+    <span class="sp"></span>
+    <button class="ibtn" aria-label="More report actions"><i class="ic i-more" aria-hidden="true"></i></button>
+  </div>
+  <div class="body" style="overflow-y:auto;gap:14px;padding-bottom:12px">
+    <div class="col" style="gap:8px">
+      <h1 style="font-size:20px;font-weight:600;letter-spacing:-.02em;line-height:1.25">Postgres connection pool exhausted during order bursts</h1>
+      <div class="row" style="flex-wrap:wrap;gap:6px">
+        <span class="bd ok"><i class="ic s i-check" aria-hidden="true"></i>Complete</span>
+        <span class="bd"><i class="ic s i-phone" aria-hidden="true"></i>On-device · Gemini Nano</span>
+        <span class="bd">4.2 s</span>
+        <span class="bd line">Unsaved</span>
+      </div>
+      <p class="t2" style="font-size:14px">Order inserts timed out waiting for a database connection. The pool was full (20/20) with 37 waiting, then Postgres refused new connections.</p>
+      <div class="al in" style="padding:10px"><i class="ic i-info" aria-hidden="true"></i><div>AI confidence: <b>medium</b>. This is an estimate, not proof.</div></div>
+    </div>
+
+    <div class="seg" role="tablist" aria-label="Report sections">
+      <button role="tab" class="{{t1}}" onClick="{{s1}}">Findings</button>
+      <button role="tab" class="{{t2}}" onClick="{{s2}}">Evidence 5</button>
+      <button role="tab" class="{{t3}}" onClick="{{s3}}">Checks</button>
+    </div>
+
+    <sc-if value="{{v1}}" hint-placeholder-val="{{ true }}">
+    <div class="col" style="gap:14px;overflow:hidden">
+      <div class="sec" style="gap:8px">
+        <div class="sech"><span class="h2">Observed facts</span><span class="bd ok"><i class="ic s i-check" aria-hidden="true"></i>Cited in logs</span></div>
+        <div class="fact">
+          <h3>Pool acquire timed out at 20/20 active, 37 waiting</h3>
+          <p>db-pool warned at 09:14:02 and order-svc threw AcquireTimeout at 09:14:03.</p>
+          <div class="row"><button class="ref">L42–43</button><button class="ref">E1</button><span class="bd ok">Verified evidence</span></div>
+        </div>
+        <div class="fact">
+          <h3>Postgres rejected connections: slots reserved</h3>
+          <p>FATAL at 09:14:04 from the database.</p>
+          <div class="row"><button class="ref">L52</button><span class="bd ok">Verified evidence</span></div>
+        </div>
+      </div>
+
+      <div class="sec" style="gap:8px">
+        <div class="sech"><span class="h2">Root-cause hypotheses</span><span class="bd wn"><i class="ic s i-warn" aria-hidden="true"></i>Not proven</span></div>
+        <div class="hyp">
+          <div class="row"><span class="bd wn">Hypothesis</span><span class="bd">Medium confidence</span></div>
+          <h3>A client may leak in the OrderRepo.insert transaction path</h3>
+          <p>The stack points at OrderRepo.insert while the pool stays full. Confirm by reading the code for unreleased clients.</p>
+          <div class="row"><button class="ref">L44–45</button><button class="ref">E4</button><span class="bd in">Evidence supports it</span></div>
+        </div>
+      </div>
+    </div>
+    </sc-if>
+
+    <sc-if value="{{v2}}" hint-placeholder-val="{{ false }}">
+    <div class="col" style="gap:10px">
+      <div class="chips"><span class="chip on">All</span><span class="chip">Error</span><span class="chip">Warning</span><span class="chip">Stack trace</span></div>
+      <div class="ev"><div class="evh"><span class="mono acc" style="font-size:12px">E1</span><span class="bd er">Error</span><span class="meta">order-service.log L43</span><span class="sp"></span><span class="bd ok"><i class="ic s i-check" aria-hidden="true"></i>Valid</span></div>
+        <div class="log" style="border:0;border-top:1px solid var(--bd);border-radius:0"><div class="ll hl"><span class="n">43</span>ERROR order-svc AcquireTimeout</div></div></div>
+      <div class="ev"><div class="evh"><span class="mono acc" style="font-size:12px">E4</span><span class="bd">Stack trace</span><span class="meta">L44–45</span><span class="sp"></span><span class="bd ok"><i class="ic s i-check" aria-hidden="true"></i>Valid</span></div></div>
+    </div>
+    </sc-if>
+
+    <sc-if value="{{v3}}" hint-placeholder-val="{{ false }}">
+    <div class="col" style="gap:10px">
+      <div class="al wn"><i class="ic i-warn" aria-hidden="true"></i><div><b>Evidence checks passed ≠ cause proven.</b> Checks confirm citations match the log. They do not confirm the hypothesis.</div></div>
+      <div class="list">
+        <div class="li" style="min-height:48px"><span class="bd ok">Passed</span><div class="g tt">Citation IDs exist</div></div>
+        <div class="li" style="min-height:48px"><span class="bd ok">Passed</span><div class="g tt">Line ranges in bounds</div></div>
+        <div class="li" style="min-height:48px"><span class="bd ok">Passed</span><div class="g tt">Excerpts match sanitized log</div></div>
+        <div class="li" style="min-height:48px"><span class="bd wn">Warning</span><div class="g tt">1 hypothesis has no contradicting check</div></div>
+      </div>
+    </div>
+    </sc-if>
+  </div>
+  <div class="foot" style="flex-direction:row;gap:8px">
+    <button class="btn" style="flex:1"><i class="ic i-save" aria-hidden="true"></i>Save</button>
+    <button class="btn" style="flex:1"><i class="ic i-code" aria-hidden="true"></i>AI fix</button>
+    <a class="btn pri" style="flex:1" href="Share.dc.html"><i class="ic i-share" aria-hidden="true"></i>Share</a>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  state = { t: 1 };
+  renderVals() {
+    const t = this.state.t;
+    return {
+      v1: t === 1, v2: t === 2, v3: t === 3,
+      t1: t === 1 ? 'on' : '', t2: t === 2 ? 'on' : '', t3: t === 3 ? 'on' : '',
+      s1: () => this.setState({ t: 1 }), s2: () => this.setState({ t: 2 }), s3: () => this.setState({ t: 3 })
+    };
+  }
+}
+</script>
+</body>
+</html>

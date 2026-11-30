@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New investigation</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./logan.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="lg scr">
+  <div class="top">
+    <a class="ibtn" href="Main.dc.html" aria-label="Back"><i class="ic i-cl" aria-hidden="true"></i></a>
+    <h1>New investigation</h1>
+    <span class="bd">Step 1 of 5</span>
+  </div>
+  <div class="body" style="gap:14px">
+    <div class="row" style="gap:8px">
+      <button class="btn" style="flex:1"><i class="ic i-up" aria-hidden="true"></i>Import file</button>
+      <button class="btn" style="flex:1"><i class="ic i-clip" aria-hidden="true"></i>Paste</button>
+      <button class="btn" style="flex:1"><i class="ic i-list" aria-hidden="true"></i>Samples</button>
+    </div>
+
+    <div class="sec" style="gap:6px">
+      <div class="sech">
+        <div class="row" style="min-width:0"><i class="ic s i-file acc" aria-hidden="true"></i><span class="mono" style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">order-service-2026-11-27.log</span></div>
+        <button class="btn sm ter" style="color:var(--er)"><i class="ic s i-x" aria-hidden="true"></i>Clear</button>
+      </div>
+      <div class="log" style="height:228px">
+        <div class="ll"><span class="n">38</span>2026-11-27T09:14:01.002Z INFO  api  GET /health 200</div>
+        <div class="ll"><span class="n">39</span>2026-11-27T09:14:01.487Z INFO  api  POST /v1/orders 202</div>
+        <div class="ll"><span class="n">40</span>2026-11-27T09:14:02.118Z DEBUG db-pool checkout</div>
+        <div class="ll"><span class="n">41</span>Authorization: Bearer eyJhbGciOi…</div>
+        <div class="ll"><span class="n">42</span><span class="ts">09:14:02.904</span>&nbsp;<span class="lv-w">WARN</span>&nbsp;&nbsp;db-pool acquire timeout</div>
+        <div class="ll"><span class="n">43</span><span class="ts">09:14:03.020</span>&nbsp;<span class="lv-e">ERROR</span>&nbsp;order-svc AcquireTimeout</div>
+        <div class="ll"><span class="n">44</span>    at ConnectionManager.getConnection (…:154)</div>
+        <div class="ll"><span class="n">45</span>    at async OrderRepo.insert (order-repo.ts:88)</div>
+        <div class="ll"><span class="n">46</span>2026-11-27T09:14:03.311Z INFO  api  POST /v1/orders 503</div>
+        <div class="ll"><span class="n">47</span>2026-11-27T09:14:03.870Z WARN  db-pool waiting=37</div>
+        <div class="ll"><span class="n">48</span>2026-11-27T09:14:04.101Z INFO  api  GET /health 200</div>
+      </div>
+      <div class="row meta"><span>1,284 lines</span><span>·</span><span>96,420 chars</span><span>·</span><span>94 KB of 2 MB</span></div>
+    </div>
+
+    <div class="al wn"><i class="ic i-warn" aria-hidden="true"></i><div><b>Encoding note.</b> 3 bytes were not valid UTF-8 and were replaced. Line numbers are unchanged.</div></div>
+
+    <div class="fld">
+      <label for="q">What are you trying to find out? <span class="tm" style="font-weight:400">Optional</span></label>
+      <div class="inp" style="min-height:48px"><input id="q" value="Why did POST /v1/orders start returning 503?" aria-label="Question"></div>
+    </div>
+    <span class="sample" style="margin-top:auto">Supports .log .txt .json .jsonl .ndjson · max 2 MB · file picker is native on Android</span>
+  </div>
+  <div class="foot">
+    <a class="btn pri blk" href="Scan.dc.html" style="min-height:52px"><i class="ic i-shield" aria-hidden="true"></i>Scan for sensitive data</a>
+    <span class="cap" style="text-align:center">Scanned locally first. Nothing is sent anywhere.</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Error and unavailable states</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./logan.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="lg scr">
+  <div class="top"><h1>State library</h1><span class="sample">sample states</span></div>
+  <div class="body" style="gap:12px;overflow-y:auto">
+    <div class="al er"><i class="ic i-wifi" aria-hidden="true"></i><div><b>Cloud request failed.</b> Connection lost at step 4 of 6. Partial evidence is kept.<div class="row" style="margin-top:8px"><button class="btn sm">Retry</button><button class="btn sm">Use on-device instead</button></div></div></div>
+    <div class="al wn"><i class="ic i-warn" aria-hidden="true"></i><div><b>Gemini Nano unsupported on this device.</b> AICore reports UNSUPPORTED_SOC. Options: Gemma 3 1B or deterministic triage.<div class="row" style="margin-top:8px"><button class="btn sm">Set up Gemma</button><button class="btn sm">Triage only</button></div></div></div>
+    <div class="al wn"><i class="ic i-warn" aria-hidden="true"></i><div><b>Insufficient evidence.</b> Logan found no root cause in these logs. See missing context for what to capture next.</div></div>
+    <div class="al er"><i class="ic i-x" aria-hidden="true"></i><div><b>Citation rejected.</b> Line 52 is outside the log. This claim is marked invalid.</div></div>
+    <div class="al in"><i class="ic i-down" aria-hidden="true"></i><div><b>Model download interrupted.</b> 42% kept. <u>Resume</u> when back on Wi-Fi.</div></div>
+    <div class="al er"><i class="ic i-key" aria-hidden="true"></i><div><b>API key invalid.</b> Google rejected the key. Check it or remove it.</div></div>
+    <div class="al wn"><i class="ic i-lock" aria-hidden="true"></i><div><b>App Check issue.</b> Token not accepted. Add a debug token for dev builds.</div></div>
+    <div class="card" style="text-align:center;padding:20px"><b>No saved analyses yet</b><p class="cap" style="margin:4px 0 12px">Your first saved report will appear here.</p><span class="btn pri sm">New investigation</span></div>
+    <div class="card" style="text-align:center;padding:20px"><b>No matching analyses</b><p class="cap" style="margin:4px 0 12px">No results for “redis”.</p><span class="btn sm">Reset filters</span></div>
+    <div class="row"><span class="bd line">Offline</span><span class="bd line">Cloud fallback disabled</span><span class="bd line">Consent missing</span><span class="bd line">Cancelled</span></div>
+    <div class="toast" style="position:static;margin-top:4px"><i class="ic i-check okc" aria-hidden="true"></i><span>Copied to clipboard</span></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

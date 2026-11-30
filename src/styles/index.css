@@ -5,33 +5,96 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme inline {
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-well: var(--bg-well);
+  --color-border: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-accent: var(--accent-primary);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-ok: var(--status-ok);
+  --color-ok-soft: var(--status-ok-soft);
+  --color-warn: var(--status-warn);
+  --color-warn-soft: var(--status-warn-soft);
+  --color-error: var(--status-error);
+  --color-error-soft: var(--status-error-soft);
+  --color-high: var(--status-high);
+  --color-high-soft: var(--status-high-soft);
+  --color-info: var(--status-info);
+  --color-info-soft: var(--status-info-soft);
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+}
+
 :root {
-  --bg-canvas: #f7f8f9;
+  --bg-canvas: #f5f6f7;
   --bg-surface: #ffffff;
-  --bg-elevated: #eef0f3;
-  --text-primary: #111315;
-  --text-secondary: #4a525b;
-  --text-muted: #68707a;
-  --border-subtle: #e2e6eb;
-  --border-strong: #cfd5dd;
-  --accent-primary: #0e7c66;
-  --accent-hover: #0a6654;
+  --bg-elevated: #eceef0;
+  --bg-well: #fbfbfc;
+  --border-subtle: #e4e7ea;
+  --border-strong: #cdd3d9;
+  --text-primary: #0e1012;
+  --text-secondary: #3a424b;
+  --text-muted: #566069;
+  --accent-primary: #0b7a63;
+  --accent-hover: #0f8f75;
+  --accent-soft: rgba(11, 122, 99, 0.08);
+  --on-accent: #ffffff;
+  --status-ok: #0b7a5f;
+  --status-ok-soft: rgba(11, 122, 95, 0.08);
+  --status-warn: #8a5a00;
+  --status-warn-soft: rgba(184, 120, 0, 0.09);
+  --status-error: #b3261e;
+  --status-error-soft: rgba(179, 38, 30, 0.07);
+  --status-high: #b84a0b;
+  --status-high-soft: rgba(184, 74, 11, 0.09);
+  --status-info: #1f5fae;
+  --status-info-soft: rgba(31, 95, 174, 0.07);
+  --highlight-bg: rgba(224, 169, 63, 0.25);
+  --scrim: rgba(14, 16, 18, 0.35);
+  --ring-accent: rgba(11, 122, 99, 0.30);
+  --surface-highlight: rgba(255, 255, 255, 0.90);
   --font-display: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", sans-serif;
   --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .dark {
-  --bg-canvas: #0f1114;
-  --bg-surface: #16191e;
-  --bg-elevated: #1e2329;
-  --text-primary: #eceef1;
-  --text-secondary: #9da6b0;
-  --text-muted: #78828d;
-  --border-subtle: #252b32;
-  --border-strong: #323a44;
-  --accent-primary: #259d84;
-  --accent-hover: #2cb195;
+  --bg-canvas: #0a0b0d;
+  --bg-surface: #0f1114;
+  --bg-elevated: #16191d;
+  --bg-well: #07080a;
+  --border-subtle: #1b1f25;
+  --border-strong: #2a3038;
+  --text-primary: #eef0f3;
+  --text-secondary: #a7afb9;
+  --text-muted: #858e99;
+  --accent-primary: #3ddcb2;
+  --accent-hover: #6ae8c6;
+  --accent-soft: rgba(61, 220, 178, 0.09);
+  --on-accent: #04130f;
+  --status-ok: #4ee0b8;
+  --status-ok-soft: rgba(78, 224, 184, 0.09);
+  --status-warn: #f0b44c;
+  --status-warn-soft: rgba(240, 180, 76, 0.09);
+  --status-error: #ff7a6e;
+  --status-error-soft: rgba(255, 122, 110, 0.09);
+  --status-high: #ef9a5c;
+  --status-high-soft: rgba(239, 154, 92, 0.11);
+  --status-info: #7db4ff;
+  --status-info-soft: rgba(125, 180, 255, 0.09);
+  --highlight-bg: rgba(240, 180, 76, 0.12);
+  --scrim: rgba(0, 0, 0, 0.62);
+  --ring-accent: rgba(61, 220, 178, 0.35);
+  --surface-highlight: rgba(255, 255, 255, 0.045);
 }
 
 @layer base {
@@ -39,21 +102,41 @@
     font-family: var(--font-sans);
     font-size: 16px;
     line-height: 1.5;
+    font-feature-settings: "cv11", "ss03", "calt";
+    letter-spacing: -0.003em;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     overscroll-behavior-y: contain;
+    overflow-x: clip;
+    scroll-padding-top: calc(5rem + max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)));
+    caret-color: var(--accent-primary);
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--accent-primary) 22%, transparent);
+    color: var(--text-primary);
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
   }
 
   code, pre, kbd, samp, .font-mono {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+  }
+
+  button, a, [role="button"], [role="tab"], [role="radio"], [role="switch"], select, summary {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 
   .tabular-nums {
@@ -74,11 +157,242 @@
   padding-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
 }
 
-/* Restrained, clean surface container — used only where grouping adds clarity */
-.surface-card {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 0.5rem;
+@keyframes logan-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@layer components {
+  /* Core v2 hairline card surface with subtle inset top highlight */
+  .surface-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    box-shadow: inset 0 1px 0 var(--surface-highlight);
+  }
+
+  .surface-list {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: inset 0 1px 0 var(--surface-highlight);
+  }
+
+  .surface-well {
+    background-color: var(--bg-well);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    box-shadow: inset 0 1px 0 var(--surface-highlight);
+  }
+
+  /* Faint dot-grid ONLY for Home and Onboarding headers */
+  .logan-dots {
+    background-image: radial-gradient(circle, var(--border-strong) 1px, transparent 1.3px);
+    background-size: 18px 18px;
+    -webkit-mask: linear-gradient(180deg, #000, transparent 82%);
+    mask: linear-gradient(180deg, #000, transparent 82%);
+    pointer-events: none;
+  }
+
+  /* Identity: >_ mark + blinking cursor block */
+  .logan-mark {
+    background: linear-gradient(180deg, var(--accent-hover), var(--accent-primary));
+    color: var(--on-accent);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.35),
+      0 6px 16px -8px var(--ring-accent);
+  }
+
+  .logan-wordmark-cursor {
+    display: inline-block;
+    width: 8px;
+    height: 15px;
+    margin-left: 3px;
+    border-radius: 1px;
+    background-color: var(--accent-primary);
+    animation: logan-blink 1.2s steps(1) infinite;
+  }
+
+  /* Primary gradient button with inset top highlight & soft glow */
+  .logan-btn-primary {
+    background: linear-gradient(180deg, var(--accent-hover), var(--accent-primary));
+    color: var(--on-accent);
+    border: 1px solid transparent;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.38),
+      0 0 0 1px color-mix(in srgb, var(--accent-primary) 35%, transparent),
+      0 8px 22px -8px var(--ring-accent);
+  }
+
+  .logan-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
+  .logan-btn-primary:active:not(:disabled) {
+    filter: brightness(0.94);
+  }
+
+  .logan-btn-secondary {
+    background-color: var(--bg-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    box-shadow: inset 0 1px 0 var(--surface-highlight);
+  }
+
+  .logan-btn-secondary:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--bg-elevated) 72%, var(--border-strong));
+  }
+
+  .logan-btn-secondary:active:not(:disabled) {
+    background-color: var(--bg-elevated);
+  }
+
+  .logan-btn-danger {
+    background-color: var(--status-error-soft);
+    color: var(--status-error);
+    border: 1px solid color-mix(in srgb, var(--status-error) 30%, transparent);
+  }
+
+  .logan-btn-danger:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--status-error) 16%, transparent);
+  }
+
+  .logan-btn-danger:active:not(:disabled) {
+    background-color: color-mix(in srgb, var(--status-error) 22%, transparent);
+  }
+
+  .logan-focus-ring:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 5px var(--ring-accent);
+  }
+
+  /* Section header: JetBrains Mono 11px uppercase +0.07em */
+  .logan-section-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+  }
+
+  /* Signature epistemic distinction: Facts (solid green) vs Hypotheses (dashed amber) */
+  .logan-fact {
+    background-color: var(--status-ok-soft);
+    border: 1px solid color-mix(in srgb, var(--status-ok) 28%, transparent);
+    border-radius: 12px;
+  }
+
+  .logan-hypothesis {
+    background-color: var(--status-warn-soft);
+    border: 1px dashed color-mix(in srgb, var(--status-warn) 60%, transparent);
+    border-radius: 12px;
+  }
+
+  .logan-claim-invalid {
+    background-color: var(--status-error-soft);
+    border: 1px solid color-mix(in srgb, var(--status-error) 34%, transparent);
+    border-radius: 12px;
+  }
+
+  /* Redaction tokens inside logs: .rd masked (teal) & .rs restored locally (amber) */
+  .logan-log-rd {
+    background-color: var(--accent-soft);
+    color: var(--accent-primary);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-primary) 35%, transparent);
+    border-radius: 4px;
+    padding: 0 4px;
+    font-weight: 500;
+  }
+
+  .logan-log-rs {
+    background-color: var(--status-warn-soft);
+    color: var(--status-warn);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status-warn) 40%, transparent);
+    border-radius: 4px;
+    padding: 0 4px;
+    font-weight: 500;
+  }
+
+  /* Bottom sheet top shadow (only allowed non-primary shadow) */
+  .logan-sheet {
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 -24px 48px -24px rgba(0, 0, 0, 0.7);
+  }
+
+  /* Severity geometric shapes: circle crit, diamond high, square med, triangle low */
+  .logan-sev-shape {
+    display: inline-block;
+    flex: none;
+    width: 8px;
+    height: 8px;
+    background-color: currentColor;
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 16%, transparent);
+  }
+
+  .logan-sev-crit {
+    border-radius: 9999px;
+  }
+
+  .logan-sev-high {
+    border-radius: 1.5px;
+    transform: rotate(45deg);
+    width: 7px;
+    height: 7px;
+  }
+
+  .logan-sev-med {
+    border-radius: 2px;
+  }
+
+  .logan-sev-low {
+    width: 0;
+    height: 0;
+    background-color: transparent;
+    box-shadow: none;
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-bottom: 8px solid currentColor;
+    border-top: 0;
+  }
+
+  .logan-sev-info {
+    border-radius: 2px;
+    opacity: 0.75;
+  }
+
+  /* Progress bar with soft accent glow */
+  .logan-pbar {
+    height: 4px;
+    border-radius: 9999px;
+    background-color: var(--bg-elevated);
+    overflow: hidden;
+  }
+
+  .logan-pbar-fill {
+    height: 100%;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, var(--accent-primary), var(--accent-hover));
+    box-shadow: 0 0 10px var(--ring-accent);
+  }
+
+  .logan-pbar-indet {
+    height: 100%;
+    width: 38%;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, var(--accent-primary), var(--accent-hover));
+    box-shadow: 0 0 10px var(--ring-accent);
+    animation: logan-indet 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  /* Status dot glow when ready */
+  .logan-dot-ok {
+    background-color: var(--status-ok);
+    box-shadow: 0 0 8px var(--status-ok);
+  }
 }
 
 /* Hide scrollbars on horizontal mobile chip strips while preserving scroll */
@@ -101,15 +415,34 @@
 }
 
 .log-scroll::-webkit-scrollbar-thumb {
-  background: rgba(128, 136, 146, 0.24);
+  background: rgba(133, 142, 153, 0.28);
   border-radius: 3px;
 }
 
 .log-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 136, 146, 0.42);
+  background: rgba(133, 142, 153, 0.48);
+}
+
+@keyframes logan-indet {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(280%);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .logan-wordmark-cursor {
+    animation: none !important;
+  }
+
+  .logan-pbar-indet {
+    animation: none !important;
+    width: 60% !important;
+    transform: none !important;
+  }
+
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

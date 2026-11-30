@@ -60,12 +60,17 @@ export interface LocalEvidenceBundle {
 
 const TIMESTAMP_PATTERNS: RegExp[] = [
   /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?\b/,
+  /\b\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3,6}\b/,
   /\b\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}(?: [+-]\d{4})?\b/,
   /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\b/,
   /\b\d{2}:\d{2}:\d{2}(?:[.,]\d{3,6})?\b/,
 ];
 
 const LEVEL_REGEX = /\b(FATAL|CRITICAL|ERROR|ERR|WARN|WARNING|INFO|DEBUG|TRACE)\b/i;
+const LOGCAT_THREADTIME_REGEX =
+  /^\s*\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3,6}\s+(\d+)\s+(\d+)\s+([FEWIDV])\s+([A-Za-z0-9_.$[\]-]{1,64})\s*:/;
+const LOGCAT_BRIEF_REGEX =
+  /^\s*([FEWIDV])\/([A-Za-z0-9_.$[\]-]{1,64})(?:\(\s*(\d+)\))?\s*:/;
 
 const REQUEST_ID_REGEX =
   /\b(?:req(?:uest)?[_-]?id|x-request-id)\s*[:=]\s*["']?([A-Za-z0-9._:-]{4,80})["']?/i;
@@ -97,6 +102,12 @@ const RETRY_REGEX =
 
 const JS_STACK_FRAME_REGEX =
   /^\s*at\s+(?:async\s+)?(?:(.+?)\s+\((.+?):(\d+)(?::(\d+))?\)|(.+?):(\d+)(?::(\d+))?)\s*$/;
+const CSHARP_STACK_FRAME_REGEX =
+  /^\s*at\s+([^\r\n]+?)\s+in\s+([^\r\n]+?):line\s+(\d+)\s*$/;
+const RUST_STACK_FRAME_REGEX =
+  /^\s*at\s+([^\s:]+\.rs):(\d+)(?::(\d+))?\s*$/;
+const GO_STACK_FRAME_REGEX =
+  /^\s*((?:[\w./-]+\/)?[\w.-]+\.go):(\d+)(?:\s+\+0x[0-9a-fA-F]+)?\s*$/;
 const JVM_STACK_FRAME_REGEX =
   /^\s*at\s+([\w.$<>]+)\(([^():]+)(?::(\d+))?\)\s*$/;
 const PYTHON_STACK_FRAME_REGEX =
@@ -132,12 +143,12 @@ export function sanitizeSourceName(rawName?: string | null): string {
 function normalizeLevel(raw?: string | null): NormalizedLogLevel | undefined {
   if (!raw) return undefined;
   const up = raw.trim().toUpperCase();
-  if (up === 'FATAL' || up === 'CRITICAL') return 'FATAL';
-  if (up === 'ERROR' || up === 'ERR') return 'ERROR';
-  if (up === 'WARN' || up === 'WARNING') return 'WARN';
-  if (up === 'INFO') return 'INFO';
-  if (up === 'DEBUG') return 'DEBUG';
-  if (up === 'TRACE') return 'TRACE';
+  if (up === 'FATAL' || up === 'CRITICAL' || up === 'F') return 'FATAL';
+  if (up === 'ERROR' || up === 'ERR' || up === 'E') return 'ERROR';
+  if (up === 'WARN' || up === 'WARNING' || up === 'W') return 'WARN';
+  if (up === 'INFO' || up === 'I') return 'INFO';
+  if (up === 'DEBUG' || up === 'D') return 'DEBUG';
+  if (up === 'TRACE' || up === 'V') return 'TRACE';
   return undefined;
 }
 
@@ -293,26 +304,47 @@ export function normalizeLogSource(params: {
     }
     if (timestamp) timestampCount += 1;
 
+    const logcatThread = LOGCAT_THREADTIME_REGEX.exec(inspectSlice);
+    const logcatBrief = !logcatThread ? LOGCAT_BRIEF_REGEX.exec(inspectSlice) : null;
+
     let level = jsonParsed?.level;
     if (!level) {
       const lm = inspectSlice.match(LEVEL_REGEX);
-      if (lm) level = normalizeLevel(lm[1]);
+      if (lm) {
+        level = normalizeLevel(lm[1]);
+      } else if (logcatThread) {
+        level = normalizeLevel(logcatThread[3]);
+      } else if (logcatBrief) {
+        level = normalizeLevel(logcatBrief[1]);
+      }
     }
 
     let component = jsonParsed?.component;
     if (!component) {
-      const bm = BRACKET_COMPONENT_REGEX.exec(inspectSlice);
-      if (bm) {
-        component = bm[1];
+      if (logcatThread) {
+        component = logcatThread[4];
+      } else if (logcatBrief) {
+        component = logcatBrief[2];
       } else {
-        const pm = PYTHON_LOGGER_REGEX.exec(inspectSlice);
-        if (pm) component = pm[1];
+        const bm = BRACKET_COMPONENT_REGEX.exec(inspectSlice);
+        if (bm) {
+          component = bm[1];
+        } else {
+          const pm = PYTHON_LOGGER_REGEX.exec(inspectSlice);
+          if (pm) component = pm[1];
+        }
       }
     }
 
     const service = jsonParsed?.service || component;
 
     const meta: Record<string, string> = { ...(jsonParsed?.extraMeta ?? {}) };
+    if (!meta.processId && (logcatThread?.[1] || logcatBrief?.[3])) {
+      meta.processId = (logcatThread?.[1] || logcatBrief?.[3])!;
+    }
+    if (!meta.threadId && logcatThread?.[2]) {
+      meta.threadId = logcatThread[2];
+    }
 
     if (!meta.requestId) {
       const rm = REQUEST_ID_REGEX.exec(inspectSlice);
@@ -400,7 +432,8 @@ function isStackContinuationLine(text: string): boolean {
     /^\s*\.\.\.\s+\d+\s+more\s*$/.test(text) ||
     /^\s*Traceback \(most recent call last\):/.test(text) ||
     /^\s*During handling of the above exception/.test(text) ||
-    /^\s*goroutine\s+\d+\s+\[/.test(text)
+    /^\s*goroutine\s+\d+\s+\[/.test(text) ||
+    GO_STACK_FRAME_REGEX.test(text)
   );
 }
 
@@ -409,6 +442,55 @@ function parseSingleStackFrame(
   sourceLineNumber: number,
   frameIndex: number
 ): ParsedStackFrame | null {
+  const csharpMatch = CSHARP_STACK_FRAME_REGEX.exec(raw);
+  if (csharpMatch) {
+    const functionName = csharpMatch[1]?.trim();
+    const fileName = csharpMatch[2]?.trim();
+    const lineStr = csharpMatch[3];
+    const isApplicationFrame = !NON_APP_PATH_HINTS.some((h) => (fileName || raw).includes(h));
+    return {
+      frameIndex,
+      sourceLineNumber,
+      raw: raw.trim(),
+      functionName,
+      fileName: fileName ? sanitizeSourceName(fileName) : undefined,
+      fileLineNumber: lineStr ? Number(lineStr) : undefined,
+      isApplicationFrame,
+    };
+  }
+
+  const rustMatch = RUST_STACK_FRAME_REGEX.exec(raw);
+  if (rustMatch) {
+    const fileName = rustMatch[1]?.trim();
+    const lineStr = rustMatch[2];
+    const colStr = rustMatch[3];
+    const isApplicationFrame = !NON_APP_PATH_HINTS.some((h) => (fileName || raw).includes(h));
+    return {
+      frameIndex,
+      sourceLineNumber,
+      raw: raw.trim(),
+      fileName: fileName ? sanitizeSourceName(fileName) : undefined,
+      fileLineNumber: lineStr ? Number(lineStr) : undefined,
+      columnNumber: colStr ? Number(colStr) : undefined,
+      isApplicationFrame,
+    };
+  }
+
+  const goMatch = GO_STACK_FRAME_REGEX.exec(raw);
+  if (goMatch) {
+    const fileName = goMatch[1]?.trim();
+    const lineStr = goMatch[2];
+    const isApplicationFrame = !NON_APP_PATH_HINTS.some((h) => (fileName || raw).includes(h));
+    return {
+      frameIndex,
+      sourceLineNumber,
+      raw: raw.trim(),
+      fileName: fileName ? sanitizeSourceName(fileName) : undefined,
+      fileLineNumber: lineStr ? Number(lineStr) : undefined,
+      isApplicationFrame,
+    };
+  }
+
   const jsMatch = JS_STACK_FRAME_REGEX.exec(raw);
   if (jsMatch) {
     const functionName = jsMatch[1]?.trim() || undefined;

@@ -25,6 +25,11 @@ import {
   mergePulledCloudHistory,
 } from '../core/services/analysisWorkflowService';
 import {
+  buildSanitizedExportPayload,
+  formatDiagnosisAsMarkdown,
+} from '../core/services/exportService';
+import { LoganAIService } from '../ai/orchestration/loganAIService';
+import {
   getActiveRemoteAiConfig,
   setExternalRemoteAiConfig,
 } from '../firebase/firebaseClient';
@@ -964,4 +969,140 @@ test('buildVerifiedLocalModelInvestigation, setExternalRemoteAiConfig, and merge
   assert.ok(merged);
   assert.equal(merged.preferredCloudModel, 'gemini-4-carbon');
   assert.equal(merged.customPatterns.length, 1);
+});
+
+test('never leaks locally restored secrets into saved diagnosis, Firestore-ready bundle, or Markdown/JSON exports, and supports grounded offline follow-up Q&A', async () => {
+  const raw =
+    '2026-11-28T10:00:00Z ERROR [Checkout] Failed connecting with password=RestoredLocalSecret99! on req_id=req-555';
+  // Simulate user clicking "Restore locally" (isRedacted: false, isFalsePositive: false)
+  const findings = detectSensitiveData(raw).map((f) => ({
+    ...f,
+    isRedacted: false,
+    isFalsePositive: false,
+  }));
+  const localPreview = applyRedactions(raw, findings);
+  assert.ok(localPreview.sanitizedLog.includes('RestoredLocalSecret99!'));
+
+  const bundle = buildSavedAnalysisBundle({
+    existingId: 'an_restored_leak_guard',
+    createdAt: '2026-11-28T10:01:00Z',
+    sourceName: 'checkout.log',
+    rawLog: raw,
+    findings,
+    redactionResult: localPreview,
+    activeResult: {
+      diagnosis: {
+        title: 'Auth error RestoredLocalSecret99!',
+        summary: 'Failed with password=RestoredLocalSecret99!',
+        severity: 'high' as never,
+        category: 'Database' as never,
+        probableCauses: [],
+        evidence: [
+          {
+            startLine: 1,
+            endLine: 1,
+            explanation: 'Line 1',
+            excerpt: localPreview.sanitizedLog,
+          },
+        ],
+        recommendedSteps: [],
+        missingContext: [],
+        securityFindings: [],
+        caveats: [],
+        undeterminedRootCause: false,
+      },
+      inferenceSource: InferenceSource.LOCAL_RULES,
+      localEngine: 'DETERMINISTIC_RULES',
+      modeUsed: InferenceMode.LOCAL_ONLY,
+      elapsedMs: 12,
+      modelName: 'logan-deterministic-rules-v1',
+      isSampleData: false,
+      caveatNotice: null,
+    },
+    userQuestion: 'Why did password=RestoredLocalSecret99! fail?',
+    saveOriginalLogsLocally: true,
+  });
+
+  // Saved sanitized fields must NEVER contain the locally restored secret
+  assert.equal(bundle.saved.sanitizedLog.includes('RestoredLocalSecret99!'), false);
+  assert.equal(bundle.saved.title.includes('RestoredLocalSecret99!'), false);
+  assert.equal(bundle.saved.diagnosis.summary.includes('RestoredLocalSecret99!'), false);
+  assert.equal(bundle.saved.diagnosis.evidence[0].excerpt.includes('RestoredLocalSecret99!'), false);
+  assert.equal(bundle.saved.userQuestion?.includes('RestoredLocalSecret99!'), false);
+  // Local-only originalLog IS preserved because saveOriginalLogsLocally=true
+  assert.ok(bundle.saved.originalLog?.includes('RestoredLocalSecret99!'));
+
+  const hydrated = hydrateSavedAnalysisRecord(bundle.saved, {
+    analysis: bundle.saved,
+    redactions: bundle.redactionRecords,
+  });
+  assert.ok(hydrated.reconstructedFindings.length >= 1);
+
+  const md = formatDiagnosisAsMarkdown({
+    title: hydrated.result.diagnosis.title,
+    sanitizedLog: hydrated.redactionResult.sanitizedLog,
+    result: hydrated.result,
+    secretFindings: hydrated.reconstructedFindings,
+  });
+  const json = buildSanitizedExportPayload({
+    title: hydrated.result.diagnosis.title,
+    sanitizedLog: hydrated.redactionResult.sanitizedLog,
+    result: hydrated.result,
+    secretFindings: hydrated.reconstructedFindings,
+  });
+  assert.equal(md.includes('RestoredLocalSecret99!'), false);
+  assert.equal(json.includes('RestoredLocalSecret99!'), false);
+
+  // Backticked fabricated identifier in observed_fact is rejected by Check D
+  const ws = buildEvidenceWorkspace({
+    sourceId: 'src_primary',
+    sourceName: 'payment.log',
+    sanitizedLog: SAMPLE_SAN_LOG,
+  });
+  const evId = ws.initialEvidence[0].id;
+  const badIdentResult = verifyInvestigationResult({
+    draft: {
+      id: 'inv_bad_ident',
+      createdAt: '2026-11-28T10:02:00Z',
+      status: 'complete',
+      title: 'Hallucinated file',
+      severity: 'high',
+      summary: 'Summary',
+      observedFacts: [
+        {
+          id: 'fact_fake_file',
+          type: 'observed_fact',
+          text: 'Crash occurred inside `nonExistentBillingModule.ts` handler.',
+          supportingEvidenceIds: [evId],
+        },
+      ],
+      rootCauseHypotheses: [],
+      recommendedActions: [],
+      evidence: [...ws.initialEvidence],
+      missingContext: [],
+      caveats: [],
+      inference: {
+        provider: 'test',
+        inferenceSource: 'cloud',
+        analysisMode: 'cloud',
+      },
+      trace: [],
+    },
+    workspace: ws,
+    allowedEvidenceMap: new Map(ws.initialEvidence.map((e) => [e.id, e])),
+  });
+  assert.equal(badIdentResult.verification.status, 'failed');
+  assert.equal(badIdentResult.observedFacts[0].verificationStatus, 'unverified');
+
+  // Grounded offline Follow-Up Q&A answers from sanitized log and scrubs secrets
+  const aiService = new LoganAIService();
+  const qa = await aiService.askFollowUpQuestion({
+    question: 'What happened on req-100 in PaymentClient?',
+    sanitizedLog: SAMPLE_SAN_LOG,
+    sourceName: 'payment.log',
+    allowCloud: false,
+  });
+  assert.equal(qa.source, 'local');
+  assert.ok(qa.answer.includes('502') || qa.answer.includes('PaymentClient'));
+  assert.ok(qa.citedEvidenceIds.length >= 1);
 });

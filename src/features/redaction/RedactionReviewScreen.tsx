@@ -19,6 +19,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { LogViewer } from '../../components/ui/LogViewer';
+import { SectionHeader } from '../../components/ui/SectionHeader';
 import { Tabs } from '../../components/ui/Tabs';
 
 interface RedactionReviewScreenProps {
@@ -49,6 +50,7 @@ export function RedactionReviewScreen({
   const [draftPlaceholder, setDraftPlaceholder] = useState('');
   const [manualText, setManualText] = useState('');
   const [manualFeedback, setManualFeedback] = useState<string | null>(null);
+  const [selectedPreviewToken, setSelectedPreviewToken] = useState<string | null>(null);
 
   const activeTokens = useMemo(() => {
     const set = new Set<string>();
@@ -61,6 +63,16 @@ export function RedactionReviewScreen({
             set.add(`${base.slice(0, -1)}_CONT]`);
           }
         }
+      }
+    }
+    return set;
+  }, [findings]);
+
+  const restoredTokens = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of findings) {
+      if (!f.isRedacted && !f.isFalsePositive && f.originalValue.trim()) {
+        set.add(f.originalValue);
       }
     }
     return set;
@@ -129,12 +141,12 @@ export function RedactionReviewScreen({
   };
 
   const findingsListContent = (
-    <div className="space-y-3">
+    <div className="space-y-3.5">
       {/* Manual Redaction Input for undetected values */}
-      <div className="surface-card p-3.5 space-y-2">
+      <div className="surface-card p-3.5 space-y-2.5">
         <label
           htmlFor="manual-redaction-input"
-          className="block text-xs font-semibold text-[var(--text-primary)]"
+          className="logan-section-label block"
         >
           Mask additional sensitive text manually
         </label>
@@ -155,11 +167,12 @@ export function RedactionReviewScreen({
           />
           <Button
             variant="secondary"
-            size="sm"
+            size="md"
             disabled={!manualText.trim()}
             onClick={handleManualSubmit}
+            className="sm:w-auto"
           >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <Plus className="w-4 h-4" aria-hidden="true" />
             <span>Mask text</span>
           </Button>
         </div>
@@ -169,21 +182,6 @@ export function RedactionReviewScreen({
           </p>
         )}
       </div>
-
-      {findings.length > 1 && (
-        <div className="flex items-center justify-between px-0.5">
-          <span className="text-xs font-medium text-[var(--text-secondary)]">
-            Potential exposures ({findings.length})
-          </span>
-          <button
-            type="button"
-            onClick={handleToggleAll}
-            className="min-h-[34px] px-2.5 rounded text-xs font-medium text-[#0e7c66] dark:text-[#259d84] hover:bg-[var(--bg-elevated)] cursor-pointer transition-colors"
-          >
-            {allActiveRedacted ? 'Restore all locally' : 'Redact all'}
-          </button>
-        </div>
-      )}
 
       {findings.length === 0 ? (
         <div className="surface-card p-4 text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
@@ -195,27 +193,41 @@ export function RedactionReviewScreen({
             const isRevealed = revealedIds.has(finding.id);
             const isEditing = editingId === finding.id;
             const isFp = Boolean(finding.isFalsePositive);
+            const isRestoredLocally = !isFp && !finding.isRedacted;
             const activeReplacement = finding.customPlaceholder || finding.placeholder;
 
             return (
-              <div key={finding.id} className="surface-card p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div
+                key={finding.id}
+                className={`surface-card p-3.5 space-y-2.5 transition-colors ${
+                  isRestoredLocally
+                    ? '!border-[color-mix(in_srgb,var(--status-warn)_50%,transparent)]'
+                    : ''
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
+                    {isFp ? (
+                      <Badge tone="outline">False positive</Badge>
+                    ) : finding.isRedacted ? (
+                      <Badge tone="accent">
+                        <Check className="w-3 h-3" aria-hidden="true" />
+                        <span>Redacted</span>
+                      </Badge>
+                    ) : (
+                      <Badge tone="warning">
+                        <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                        <span>Restored locally</span>
+                      </Badge>
+                    )}
                     <span className="font-semibold text-[var(--text-primary)]">
-                      {finding.isManual ? 'Manual Redaction' : finding.category}
-                    </span>
-                    <span className="font-mono text-[var(--text-muted)] tabular-nums">
-                      L{finding.lineNumber}
+                      {finding.isManual ? 'Manual redaction' : finding.category}
                     </span>
                   </div>
 
-                  {isFp ? (
-                    <Badge tone="neutral">False positive</Badge>
-                  ) : finding.isRedacted ? (
-                    <Badge tone="accent">Redacted</Badge>
-                  ) : (
-                    <Badge tone="warning">Local restore only</Badge>
-                  )}
+                  <span className="font-mono text-[11.5px] text-[var(--text-muted)] tabular-nums shrink-0">
+                    L{finding.lineNumber}
+                  </span>
                 </div>
 
                 {isEditing ? (
@@ -239,7 +251,7 @@ export function RedactionReviewScreen({
                       type="button"
                       onClick={() => saveEdit(finding.id)}
                       aria-label="Save placeholder"
-                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-md bg-[#0e7c66] text-white dark:bg-[#259d84] dark:text-[#0b0e0f] cursor-pointer"
+                      className="logan-btn-primary logan-focus-ring min-h-[44px] min-w-[44px] md:min-h-[40px] md:min-w-[40px] inline-flex items-center justify-center rounded-[9px] cursor-pointer shrink-0"
                     >
                       <Check className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -247,26 +259,30 @@ export function RedactionReviewScreen({
                       type="button"
                       onClick={() => setEditingId(null)}
                       aria-label="Cancel edit"
-                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                      className="logan-btn-secondary logan-focus-ring min-h-[44px] min-w-[44px] md:min-h-[40px] md:min-w-[40px] inline-flex items-center justify-center rounded-[9px] cursor-pointer shrink-0"
                     >
                       <X className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
                 ) : (
-                  <div className="rounded bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs space-y-1.5 border border-[var(--border-subtle)]">
+                  <div className="surface-well px-3 py-2 font-mono text-xs space-y-1.5">
                     <div className="text-[var(--text-secondary)] break-all">
                       <span className="text-[var(--text-muted)]">Sanitized: </span>
-                      <span
-                        className={
-                          finding.isRedacted && !isFp
-                            ? 'text-amber-700 dark:text-amber-300 font-medium'
-                            : 'line-through text-[var(--text-muted)]'
-                        }
-                      >
-                        {activeReplacement}
-                      </span>
+                      {finding.isRedacted && !isFp ? (
+                        <span className="logan-log-rd">{activeReplacement}</span>
+                      ) : (
+                        <span className="line-through text-[var(--text-muted)]">
+                          {activeReplacement}
+                        </span>
+                      )}
                     </div>
-                    {isRevealed && (
+                    {isRestoredLocally && (
+                      <div className="text-[var(--text-secondary)] break-all pt-1 border-t border-[var(--border-subtle)]">
+                        <span className="text-[var(--text-muted)]">Local view: </span>
+                        <span className="logan-log-rs">{finding.originalValue}</span>
+                      </div>
+                    )}
+                    {isRevealed && !isRestoredLocally && (
                       <div className="text-[var(--text-primary)] break-all pt-1 border-t border-[var(--border-subtle)]">
                         <span className="text-[var(--text-muted)]">Original: </span>
                         {finding.originalValue}
@@ -275,12 +291,18 @@ export function RedactionReviewScreen({
                   </div>
                 )}
 
+                {isRestoredLocally && !isEditing && (
+                  <p className="text-xs text-[var(--text-muted)]">
+                    Visible to you only. Cloud analysis automatically re-masks this value.
+                  </p>
+                )}
+
                 {!isEditing && (
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     <button
                       type="button"
                       onClick={() => toggleReveal(finding.id)}
-                      className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                      className="min-h-[40px] max-md:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)] hover:bg-[color-mix(in_srgb,var(--bg-elevated)_72%,var(--border-strong))] active:bg-[var(--bg-elevated)] logan-focus-ring cursor-pointer transition-colors"
                     >
                       {isRevealed ? (
                         <>
@@ -298,7 +320,7 @@ export function RedactionReviewScreen({
                     <button
                       type="button"
                       onClick={() => startEdit(finding)}
-                      className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                      className="min-h-[40px] max-md:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] logan-focus-ring cursor-pointer transition-colors"
                     >
                       <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span>Edit</span>
@@ -310,7 +332,7 @@ export function RedactionReviewScreen({
                         onClick={() =>
                           onUpdateFinding(finding.id, { isRedacted: !finding.isRedacted })
                         }
-                        className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                        className="min-h-[40px] max-md:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] logan-focus-ring cursor-pointer transition-colors"
                       >
                         <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>{finding.isRedacted ? 'Restore locally' : 'Redact'}</span>
@@ -325,10 +347,10 @@ export function RedactionReviewScreen({
                           isRedacted: isFp ? true : false,
                         })
                       }
-                      className={`min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded border text-xs font-medium cursor-pointer transition-colors ${
+                      className={`min-h-[40px] max-md:min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-[8px] border text-xs font-medium logan-focus-ring cursor-pointer transition-colors ${
                         isFp
-                          ? 'border-[#0e7c66]/35 text-[#0e7c66] dark:text-[#259d84] bg-[#0e7c66]/[0.06]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          ? 'border-[color-mix(in_srgb,var(--accent-primary)_35%,transparent)] text-[var(--accent-primary)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)]'
                       }`}
                     >
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -344,32 +366,84 @@ export function RedactionReviewScreen({
     </div>
   );
 
+  const handleMaskSelectedPreviewToken = () => {
+    if (!selectedPreviewToken) return;
+    const count = onAddManualRedaction(selectedPreviewToken);
+    if (count > 0) {
+      setManualFeedback(
+        `Masked ${count} occurrence${count === 1 ? '' : 's'} of selected text.`
+      );
+    } else {
+      setManualFeedback('Selected text is already masked or part of a placeholder.');
+    }
+    setSelectedPreviewToken(null);
+  };
+
   const previewContent = (
     <section aria-labelledby="sanitized-preview-heading" className="space-y-2.5">
-      <div className="flex items-center justify-between">
-        <h2
-          id="sanitized-preview-heading"
-          className="text-xs sm:text-sm font-semibold text-[var(--text-primary)]"
-        >
-          Sanitized log preview
-        </h2>
-        <span className="text-xs text-[var(--text-muted)] tabular-nums">
-          {sanitizedLineCount.toLocaleString()} lines
-        </span>
-      </div>
+      <SectionHeader
+        id="sanitized-preview-heading"
+        title="Sanitized log preview"
+        right={
+          <span className="font-mono text-[11.5px] text-[var(--text-muted)] tabular-nums">
+            {sanitizedLineCount.toLocaleString()} lines
+          </span>
+        }
+      />
+
+      {selectedPreviewToken && (
+        <div className="surface-card px-3 py-2 flex flex-wrap items-center justify-between gap-2 border-[color-mix(in_srgb,var(--accent-primary)_40%,transparent)] bg-[var(--accent-soft)]">
+          <div className="text-xs text-[var(--text-primary)] min-w-0 truncate">
+            Selected: <code className="font-mono">{selectedPreviewToken}</code>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button size="sm" onClick={handleMaskSelectedPreviewToken}>
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Mask selected text</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSelectedPreviewToken(null)}
+            >
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      )}
 
       <LogViewer
         content={sanitizedLog}
         highlightTokens={activeTokens}
-        maxHeightClass="max-h-[460px]"
+        restoredTokens={restoredTokens}
+        maxHeightClass="max-h-[480px]"
+        onSelectText={(txt) => {
+          if (!txt.startsWith('[REDACTED_')) {
+            setSelectedPreviewToken(txt);
+          }
+        }}
       />
+
+      <p className="text-xs text-[var(--text-muted)] leading-relaxed flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span>
+          <span className="logan-log-rd font-mono text-[11px]">Masked</span> leaves this device as a placeholder.
+        </span>
+        <span aria-hidden="true">·</span>
+        <span>
+          <span className="logan-log-rs font-mono text-[11px]">Restored locally</span> stays visible to you only.
+        </span>
+        <span aria-hidden="true">·</span>
+        <span>Highlight any word in the preview to mask it in one tap.</span>
+      </p>
     </section>
   );
 
   return (
     <div className="space-y-5">
       <div className="space-y-1">
-        <h1 className="font-display text-xl sm:text-2xl font-semibold">Review sensitive data</h1>
+        <h1 className="font-display text-xl sm:text-2xl font-semibold text-[var(--text-primary)]">
+          Review sensitive data
+        </h1>
         <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
           {findings.length > 0
             ? `${findings.length} potential exposure${findings.length === 1 ? '' : 's'} detected (${activeRedactionCount} masked${
@@ -377,6 +451,32 @@ export function RedactionReviewScreen({
               }${falsePositiveCount > 0 ? `, ${falsePositiveCount} marked false positive` : ''}).`
             : '0 potential exposures detected by built-in rules.'}
         </p>
+      </div>
+
+      {/* Summary Status Bar + Bulk Redact/Restore Toggle */}
+      <div className="surface-card p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-[9px] bg-[var(--accent-soft)] border border-[color-mix(in_srgb,var(--accent-primary)_28%,transparent)] flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+            <ShieldCheck className="w-[18px] h-[18px]" aria-hidden="true" />
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <div className="text-sm font-semibold text-[var(--text-primary)]">
+              {findings.length > 0
+                ? `${activeRedactionCount} of ${findings.length} will be masked`
+                : 'No built-in exposures detected'}
+            </div>
+            <div className="text-xs text-[var(--text-muted)]">
+              {restoredCount} restored locally · {falsePositiveCount} false positive
+              {falsePositiveCount === 1 ? '' : 's'}
+            </div>
+          </div>
+        </div>
+
+        {findings.length > 1 && (
+          <Button variant="secondary" size="sm" onClick={handleToggleAll}>
+            {allActiveRedacted ? 'Restore all locally' : 'Redact all'}
+          </Button>
+        )}
       </div>
 
       <Alert tone={findings.length > 0 ? 'warning' : 'info'}>
@@ -390,7 +490,7 @@ export function RedactionReviewScreen({
         </div>
       </Alert>
 
-      {/* Mobile View Switcher (< lg) */}
+      {/* Mobile & Tablet View Switcher (< lg) */}
       <div className="lg:hidden space-y-4">
         <Tabs<MobileReviewTab>
           ariaLabel="Redaction review sections"
@@ -398,7 +498,7 @@ export function RedactionReviewScreen({
           value={mobileTab}
           onChange={setMobileTab}
           options={[
-            { value: 'findings', label: 'Findings & manual mask', count: findings.length },
+            { value: 'findings', label: 'Findings & mask', count: findings.length },
             { value: 'preview', label: 'Sanitized log', count: sanitizedLineCount },
           ]}
         />
@@ -412,28 +512,30 @@ export function RedactionReviewScreen({
         <div className="lg:col-span-7 sticky top-6">{previewContent}</div>
       </div>
 
-      {/* Desktop action footer */}
-      <div className="hidden md:flex items-center justify-between gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
-        <Button variant="secondary" size="md" onClick={onBackToLog}>
-          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Back to log</span>
-        </Button>
-        <Button size="md" onClick={onContinueToDiagnosis}>
-          <span>Continue to diagnosis</span>
-          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-        </Button>
-      </div>
-
-      {/* Mobile sticky bottom action bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] flex items-center gap-2">
+      {/* Desktop action footer (>= 1024px) */}
+      <div className="hidden lg:flex items-center justify-between gap-2.5 pt-3 border-t border-[var(--border-subtle)]">
         <Button variant="secondary" size="md" onClick={onBackToLog}>
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           <span>Back to log</span>
         </Button>
-        <Button size="md" onClick={onContinueToDiagnosis} className="flex-1">
+        <Button size="lg" onClick={onContinueToDiagnosis}>
           <span>Continue to diagnosis</span>
           <ArrowRight className="w-4 h-4" aria-hidden="true" />
         </Button>
+      </div>
+
+      {/* Mobile & Tablet sticky bottom action bar (< 1024px) */}
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] px-4 sm:px-6 pt-2.5 pb-[calc(0.625rem+max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))]">
+        <div className="max-w-2xl mx-auto flex items-center gap-2">
+          <Button variant="secondary" size="md" onClick={onBackToLog}>
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            <span>Back to log</span>
+          </Button>
+          <Button size="lg" onClick={onContinueToDiagnosis} className="flex-1">
+            <span>Continue to diagnosis</span>
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
+          </Button>
+        </div>
       </div>
     </div>
   );

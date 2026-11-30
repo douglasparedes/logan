@@ -290,6 +290,11 @@ export interface AnalysisRequest {
   sourceName?: string;
   sanitizedLog: string;
   cloudSafeLog?: string;
+  comparisonLog?: {
+    sourceId: string;
+    sourceName: string;
+    cloudSafeLog: string;
+  };
   mode: InferenceMode;
   userQuestion?: string;
   preprocessing: LogPreprocessingMetadata;

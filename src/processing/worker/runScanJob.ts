@@ -71,11 +71,26 @@ export async function runLocalScanJob(
     });
 
     return await new Promise<LocalScanJobResult>((resolve, reject) => {
+      let settled = false;
+      const watchdog = globalThis.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        worker.terminate();
+        reject(
+          new Error(
+            'Local security scan timed out after 8 seconds. Check any custom regex patterns in Settings.'
+          )
+        );
+      }, 8_000);
+
       worker.onmessage = (event: MessageEvent<WorkerScanMessage>) => {
         const msg = event.data;
         if (msg.type === 'stage') {
           onStage?.(msg.stage);
         } else if (msg.type === 'complete') {
+          if (settled) return;
+          settled = true;
+          globalThis.clearTimeout(watchdog);
           worker.terminate();
           resolve({
             normalizedLog: msg.normalizedLog,
@@ -84,12 +99,18 @@ export async function runLocalScanJob(
             redaction: msg.redaction,
           });
         } else if (msg.type === 'error') {
+          if (settled) return;
+          settled = true;
+          globalThis.clearTimeout(watchdog);
           worker.terminate();
           reject(new Error(msg.message));
         }
       };
 
       worker.onerror = () => {
+        if (settled) return;
+        settled = true;
+        globalThis.clearTimeout(watchdog);
         worker.terminate();
         runFallbackAsyncScan(rawLog, customPatterns, onStage).then(resolve, reject);
       };

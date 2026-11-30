@@ -1,0 +1,9 @@
+{
+  "name": "logan — Privacy-first AI debugging assistant",
+  "short_name": "logan",
+  "description": "Debug smarter. Leak less. Local-first log analysis, sensitive data redaction, and verified AI debugging.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0b0d",
+  "theme_color": "#0a0b0d"
+}

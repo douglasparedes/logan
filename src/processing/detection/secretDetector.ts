@@ -27,7 +27,53 @@ const IGNORED_TRIVIAL_VALUES = new Set([
   '<empty>',
   '<redacted>',
   'redacted',
+  'missing',
+  'invalid',
+  'expired',
+  'required',
+  'unset',
+  'omitted',
+  'masked',
 ]);
+
+export const MAX_CUSTOM_REGEX_LENGTH = 500;
+const MAX_REGEX_MATCHES_PER_RULE = 10_000;
+
+/**
+ * Guards against malformed regexes and catastrophic backtracking (ReDoS) patterns
+ * such as nested quantifiers `(a+)+`, `(.*)*`, or `([a-z]+){2,}`.
+ */
+export function validateSafeCustomRegex(pattern: string): { valid: boolean; error?: string } {
+  const trimmed = pattern.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'Regex pattern cannot be empty.' };
+  }
+  if (trimmed.length > MAX_CUSTOM_REGEX_LENGTH) {
+    return {
+      valid: false,
+      error: `Regex pattern exceeds maximum length of ${MAX_CUSTOM_REGEX_LENGTH} characters.`,
+    };
+  }
+
+  // Detect nested quantifiers on groups, e.g. `(a+)+`, `([a-z]*)+`, `(foo|bar+)*`
+  const nestedQuantifierRe = /\([^()\\]*(?:\\.[^()\\]*)*(?:[+*]|\{\d+,?\d*\})[^()\\]*\)\s*(?:[+*?]|\{\d+,?\d*\})/;
+  if (nestedQuantifierRe.test(trimmed)) {
+    return {
+      valid: false,
+      error: 'Unsafe nested quantifier detected (potential ReDoS catastrophic backtracking). Simplify the repetition.',
+    };
+  }
+
+  try {
+    new RegExp(trimmed, 'g');
+    return { valid: true };
+  } catch (err) {
+    return {
+      valid: false,
+      error: err instanceof Error ? err.message : 'Invalid regular expression syntax.',
+    };
+  }
+}
 
 const BUILTIN_RULES: PatternRule[] = [
   {
@@ -64,6 +110,13 @@ const BUILTIN_RULES: PatternRule[] = [
     confidence: ConfidenceLevel.HIGH,
   },
   {
+    category: SecretCategory.BEARER_TOKEN,
+    placeholderPrefix: 'COOKIE_SECRET',
+    regex: /\b(?:Set-Cookie|Cookie)\s*:\s*[^\r\n=]{1,48}=([A-Za-z0-9._~+/=%-]{12,})/gi,
+    captureGroup: 1,
+    confidence: ConfidenceLevel.HIGH,
+  },
+  {
     category: SecretCategory.AWS_CREDENTIAL,
     placeholderPrefix: 'AWS_KEY',
     regex: /\b((?:AKIA|ASIA|AROA|AIDA)[0-9A-Z]{16})\b/g,
@@ -80,7 +133,14 @@ const BUILTIN_RULES: PatternRule[] = [
   {
     category: SecretCategory.CLOUD_KEY,
     placeholderPrefix: 'CLOUD_KEY',
-    regex: /\b(AIza[0-9A-Za-z_-]{35}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|stripe_(?:live|test)_[A-Za-z0-9]{16,}|pk_(?:live|test)_[A-Za-z0-9]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,})\b/g,
+    regex: /\b(AIza[0-9A-Za-z_-]{35}|ya29\.[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{22,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|stripe_(?:live|test)_[A-Za-z0-9]{16,}|pk_(?:live|test)_[A-Za-z0-9]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,})\b/g,
+    captureGroup: 1,
+    confidence: ConfidenceLevel.HIGH,
+  },
+  {
+    category: SecretCategory.CLOUD_KEY,
+    placeholderPrefix: 'AZURE_KEY',
+    regex: /\bAccountKey=([A-Za-z0-9+/=]{32,})/g,
     captureGroup: 1,
     confidence: ConfidenceLevel.HIGH,
   },
@@ -129,7 +189,7 @@ const BUILTIN_RULES: PatternRule[] = [
   {
     category: SecretCategory.PASSWORD,
     placeholderPrefix: 'PASSWORD',
-    regex: /\b(?:password|passwd|pwd|db_pass|secret)\s*[:=]\s*["']?([^\s"',;}{]{4,})["']?/gi,
+    regex: /\b(?:[A-Za-z0-9_]*?(?:password|passwd|pwd|db_pass|secret))\s*[:=]\s*["']?(?![A-Za-z0-9_]+[:=])([^\s"',;}{]{4,})["']?/gi,
     captureGroup: 1,
     confidence: ConfidenceLevel.MEDIUM,
   },
@@ -225,7 +285,12 @@ export function detectSensitiveData(
   for (const rule of BUILTIN_RULES) {
     const regex = createGlobalRegexWithIndices(rule.regex.source, rule.regex.flags);
     let match: RegExpExecWithIndices | null;
-    while ((match = regex.exec(normalized) as RegExpExecWithIndices | null) !== null) {
+    let iterations = 0;
+    while (
+      iterations < MAX_REGEX_MATCHES_PER_RULE &&
+      (match = regex.exec(normalized) as RegExpExecWithIndices | null) !== null
+    ) {
+      iterations += 1;
       if (match[0].length === 0) {
         regex.lastIndex += 1;
         continue;
@@ -250,10 +315,16 @@ export function detectSensitiveData(
 
   for (const custom of customPatterns) {
     if (!custom.enabled || !custom.pattern.trim()) continue;
+    if (!validateSafeCustomRegex(custom.pattern).valid) continue;
     try {
       const regex = createGlobalRegexWithIndices(custom.pattern, 'g');
       let match: RegExpExecWithIndices | null;
-      while ((match = regex.exec(normalized) as RegExpExecWithIndices | null) !== null) {
+      let iterations = 0;
+      while (
+        iterations < MAX_REGEX_MATCHES_PER_RULE &&
+        (match = regex.exec(normalized) as RegExpExecWithIndices | null) !== null
+      ) {
+        iterations += 1;
         if (match[0].length === 0) {
           regex.lastIndex += 1;
           continue;

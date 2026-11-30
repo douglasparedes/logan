@@ -1,5 +1,4 @@
 import {
-  AlertTriangle,
   Check,
   Copy,
   Download,
@@ -13,9 +12,13 @@ import type {
   EvidenceExportFormat,
   SharePreviewPayload,
 } from '../../core/services/shareService';
+import { Alert } from '../feedback/Alert';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Drawer } from '../ui/Drawer';
+import { KeyValueRow } from '../ui/KeyValueRow';
+import { SectionHeader } from '../ui/SectionHeader';
+import { SegmentedControl } from '../ui/SegmentedControl';
 
 export interface SharePreviewModalProps {
   open: boolean;
@@ -63,6 +66,12 @@ export function SharePreviewModal({
       ? 'AI coding agent remediation prompt'
       : 'Structured diagnosis summary';
 
+  const scopeBlurb = isEvidence
+    ? 'Selected sanitized log excerpts only. Original unredacted logs and local filesystem paths are never included.'
+    : isFixPrompt
+      ? 'Handoff prompt for Claude Code, Cursor, Antigravity, Copilot, or Codex. Original unredacted logs and local filesystem paths are never included.'
+      : 'Structured investigation summary only. Original unredacted logs and local filesystem paths are never included.';
+
   const handleShareClick = async () => {
     setIsSharing(true);
     try {
@@ -79,157 +88,119 @@ export function SharePreviewModal({
   };
 
   return (
-    <Drawer
-      open={open}
-      title={modalTitle}
-      onClose={onClose}
-    >
+    <Drawer open={open} title={modalTitle} onClose={onClose}>
       <div className="space-y-4 pt-1">
-        {/* Summary & Privacy Metadata */}
-        <div className="rounded-md bg-[var(--bg-canvas)] border border-[var(--border-subtle)] p-3 space-y-2 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-[var(--text-primary)]">
-              {summaryLabel}
-            </span>
-            <Badge tone="accent" mono>
-              {preview.filename}
-            </Badge>
-          </div>
-
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[var(--text-secondary)] pt-1 border-t border-[var(--border-subtle)]">
-            <div>
-              <dt className="text-[var(--text-muted)]">Evidence entries</dt>
-              <dd className="font-mono text-[var(--text-primary)] tabular-nums">
-                {preview.evidenceIncludedCount} of {preview.totalEvidenceCount} included
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--text-muted)]">Secret redaction</dt>
-              <dd className="font-mono text-[var(--text-primary)] tabular-nums">
-                {totalRedactions > 0
-                  ? `${totalRedactions} exposure${totalRedactions === 1 ? '' : 's'} masked`
-                  : '0 exposures detected'}
-              </dd>
-            </div>
-          </dl>
-
-          {preview.additionalShareRedactions > 0 && (
-            <div className="flex items-start gap-1.5 text-amber-700 dark:text-amber-300 pt-1">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                Final outbound scan masked {preview.additionalShareRedactions} additional sensitive
-                pattern{preview.additionalShareRedactions === 1 ? '' : 's'} before export.
-              </span>
-            </div>
-          )}
-
-          {(preview.omittedEvidenceCount > 0 || preview.wasTruncated) && (
-            <div className="text-[var(--text-muted)] pt-0.5">
-              {preview.omittedEvidenceCount > 0
-                ? `${preview.omittedEvidenceCount} unselected evidence item${
-                    preview.omittedEvidenceCount === 1 ? '' : 's'
-                  } omitted from this export.`
-                : 'Analysis used a bounded context window; full raw log is excluded.'}
-            </div>
-          )}
-
-          <div className="flex items-center gap-1.5 text-[#0e7c66] dark:text-[#259d84] pt-0.5">
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>
-              Original unredacted logs and local filesystem paths are never included.
-            </span>
-          </div>
+        {/* Header summary + privacy scope callout */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-[var(--text-primary)]">{summaryLabel}</span>
+          <Badge tone="accent" mono>
+            {preview.filename}
+          </Badge>
         </div>
+
+        <Alert tone="success">
+          <span>{scopeBlurb}</span>
+        </Alert>
 
         {/* Excerpt Inclusion Toggle for AI Coding Agent Fix Prompt */}
         {isFixPrompt && onChangeIncludeFixPromptExcerpts && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-medium text-[var(--text-secondary)]">
-              Prompt evidence context
-            </span>
-            <div
-              role="group"
-              aria-label="Prompt evidence inclusion"
-              className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5"
-            >
-              {[
-                { include: true, label: 'With sanitized excerpts' },
-                { include: false, label: 'Diagnosis only' },
-              ].map((opt) => {
-                const active = includeFixPromptExcerpts === opt.include;
-                return (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() => onChangeIncludeFixPromptExcerpts(opt.include)}
-                    className={`min-h-[36px] px-2.5 rounded text-xs font-medium cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+          <div className="space-y-1.5">
+            <span className="logan-section-label block">Prompt evidence context</span>
+            <SegmentedControl
+              ariaLabel="Prompt evidence inclusion"
+              fullWidthOnMobile
+              value={includeFixPromptExcerpts ? 'with_excerpts' : 'diagnosis_only'}
+              onChange={(v) => onChangeIncludeFixPromptExcerpts(v === 'with_excerpts')}
+              options={[
+                { value: 'with_excerpts', label: 'With sanitized excerpts' },
+                { value: 'diagnosis_only', label: 'Diagnosis only' },
+              ]}
+            />
           </div>
         )}
 
         {/* Format Switcher for Evidence Exports */}
         {isEvidence && onChangeEvidenceFormat && (
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="font-medium text-[var(--text-secondary)]">Export file format</span>
-            <div
-              role="group"
-              aria-label="Evidence file format"
-              className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5"
-            >
-              {(['txt', 'md'] as const).map((fmt) => {
-                const active = evidenceFormat === fmt;
-                return (
-                  <button
-                    key={fmt}
-                    type="button"
-                    onClick={() => onChangeEvidenceFormat(fmt)}
-                    className={`min-h-[34px] px-3 rounded text-xs font-mono font-medium cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    .{fmt}
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="logan-section-label">Export file format</span>
+            <SegmentedControl
+              ariaLabel="Evidence file format"
+              value={evidenceFormat}
+              onChange={(v) => onChangeEvidenceFormat(v)}
+              options={[
+                { value: 'txt', label: '.txt' },
+                { value: 'md', label: '.md' },
+              ]}
+            />
           </div>
         )}
 
         {/* Exact Outbound Content Preview */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-            <span>Exact outbound content preview</span>
-            <span className="font-mono tabular-nums">
-              {preview.content.length.toLocaleString()} chars
-            </span>
-          </div>
-          <pre className="rounded-md bg-[var(--bg-canvas)] border border-[var(--border-subtle)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--text-primary)] max-h-[150px] sm:max-h-[240px] overflow-auto whitespace-pre-wrap break-words log-scroll">
+        <div className="space-y-2">
+          <SectionHeader
+            as="h3"
+            title="Exact outgoing content"
+            right={
+              <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                {preview.content.length.toLocaleString()} chars
+              </span>
+            }
+          />
+          <pre className="surface-well p-3 font-mono text-[11.5px] leading-relaxed text-[var(--text-primary)] max-h-[160px] sm:max-h-[240px] overflow-auto whitespace-pre-wrap break-words log-scroll">
             {preview.content}
           </pre>
         </div>
 
+        {/* Outbound Safety & Counts Summary */}
+        <div className="surface-card px-3.5 py-2.5">
+          <KeyValueRow
+            label="Final secret scan"
+            value={
+              <span className="inline-flex items-center gap-1.5 text-[var(--status-ok)] font-mono text-xs tabular-nums">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {totalRedactions > 0
+                    ? `${totalRedactions} exposure${totalRedactions === 1 ? '' : 's'} masked`
+                    : '0 exposures detected'}
+                </span>
+              </span>
+            }
+          />
+          <KeyValueRow
+            label="Evidence entries"
+            value={`${preview.evidenceIncludedCount} of ${preview.totalEvidenceCount} included`}
+            mono
+          />
+          {(preview.omittedEvidenceCount > 0 || preview.wasTruncated) && (
+            <KeyValueRow
+              label="Scope note"
+              value={
+                preview.omittedEvidenceCount > 0
+                  ? `${preview.omittedEvidenceCount} unselected item${
+                      preview.omittedEvidenceCount === 1 ? '' : 's'
+                    } omitted`
+                  : 'Bounded context window'
+              }
+            />
+          )}
+          <KeyValueRow label="Raw log" value="Never included" />
+        </div>
+
+        {preview.additionalShareRedactions > 0 && (
+          <Alert tone="warning">
+            Final outbound scan masked {preview.additionalShareRedactions} additional sensitive
+            pattern{preview.additionalShareRedactions === 1 ? '' : 's'} before export.
+          </Alert>
+        )}
+
         {/* Explicit User-Initiated Share & Fallback Actions */}
-        <div className="space-y-2 pt-1">
+        <div className="space-y-2.5 pt-1">
           {isFixPrompt ? (
             <>
-              <Button size="md" fullWidth onClick={handleCopyClick}>
+              <Button size="lg" fullWidth onClick={handleCopyClick}>
                 {copiedJustNow ? (
                   <>
-                    <Check
-                      className="w-4 h-4 text-[#0e7c66] dark:text-[#259d84]"
-                      aria-hidden="true"
-                    />
+                    <Check className="w-4 h-4" aria-hidden="true" />
                     <span>Fix prompt copied to clipboard</span>
                   </>
                 ) : (
@@ -243,7 +214,7 @@ export function SharePreviewModal({
               <div className="grid grid-cols-2 gap-2">
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="md"
                   fullWidth
                   disabled={isSharing || preview.content.trim().length === 0}
                   onClick={handleShareClick}
@@ -252,7 +223,7 @@ export function SharePreviewModal({
                   <span>{isSharing ? 'Sharing...' : 'Share prompt'}</span>
                 </Button>
 
-                <Button variant="secondary" size="sm" fullWidth onClick={onDownload}>
+                <Button variant="secondary" size="md" fullWidth onClick={onDownload}>
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Download (.md)</span>
                 </Button>
@@ -261,7 +232,7 @@ export function SharePreviewModal({
           ) : (
             <>
               <Button
-                size="md"
+                size="lg"
                 fullWidth
                 disabled={isSharing || preview.content.trim().length === 0}
                 onClick={handleShareClick}
@@ -281,16 +252,16 @@ export function SharePreviewModal({
               </Button>
 
               <div className="grid grid-cols-2 gap-2">
-                <Button variant="secondary" size="sm" fullWidth onClick={onDownload}>
+                <Button variant="secondary" size="md" fullWidth onClick={onDownload}>
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Download ({isEvidence ? `.${evidenceFormat}` : '.md'})</span>
                 </Button>
 
-                <Button variant="secondary" size="sm" fullWidth onClick={handleCopyClick}>
+                <Button variant="secondary" size="md" fullWidth onClick={handleCopyClick}>
                   {copiedJustNow ? (
                     <>
                       <Check
-                        className="w-3.5 h-3.5 text-[#0e7c66] dark:text-[#259d84]"
+                        className="w-3.5 h-3.5 text-[var(--status-ok)]"
                         aria-hidden="true"
                       />
                       <span>Copied</span>
@@ -305,6 +276,11 @@ export function SharePreviewModal({
               </div>
             </>
           )}
+
+          <p className="text-[11px] text-[var(--text-muted)] text-center leading-relaxed">
+            Opens the Android share sheet on mobile. Desktop supports download, copy, or browser
+            share.
+          </p>
         </div>
       </div>
     </Drawer>

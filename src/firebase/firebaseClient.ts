@@ -43,6 +43,7 @@ import {
   type RemoteAiConfig,
   type SavedAnalysis,
 } from '../core/domain/types';
+import { sanitizeGeneratedText, sanitizeStructuredDiagnosis } from '../processing';
 
 export interface FirebaseRuntimeOverrides {
   firebaseWebConfigJson?: string;
@@ -129,6 +130,12 @@ export function parseFirebaseConfigInput(raw?: string): FirebaseOptions | null {
   return null;
 }
 
+let nativeFirebaseOptionsFallback: FirebaseOptions | null = null;
+
+export function setNativeFirebaseOptionsFallback(options: FirebaseOptions | null): void {
+  nativeFirebaseOptionsFallback = options;
+}
+
 export function resolveFirebaseOptions(overrides?: FirebaseRuntimeOverrides): FirebaseOptions | null {
   const fromOverride = parseFirebaseConfigInput(overrides?.firebaseWebConfigJson);
   if (fromOverride) return fromOverride;
@@ -137,7 +144,7 @@ export function resolveFirebaseOptions(overrides?: FirebaseRuntimeOverrides): Fi
   const projectId = readEnv('VITE_FIREBASE_PROJECT_ID');
   const appId = readEnv('VITE_FIREBASE_APP_ID');
   if (!apiKey || !projectId || !appId) {
-    return null;
+    return nativeFirebaseOptionsFallback;
   }
 
   return {
@@ -463,18 +470,25 @@ export async function syncSanitizedAnalysisToFirestore(analysis: SavedAnalysis):
     uid = anon.uid;
   }
 
+  const scrubbedDiag = sanitizeStructuredDiagnosis(analysis.diagnosis);
+  const scrubbedLog = sanitizeGeneratedText(analysis.sanitizedLog).sanitizedText;
+  const scrubbedTitle = sanitizeGeneratedText(analysis.title).sanitizedText;
+  const scrubbedQuestion = analysis.userQuestion
+    ? sanitizeGeneratedText(analysis.userQuestion).sanitizedText
+    : null;
+
   const cleanDiagnosis = {
-    title: analysis.diagnosis.title.slice(0, 1000),
-    summary: analysis.diagnosis.summary.slice(0, 20000),
-    severity: analysis.diagnosis.severity,
-    category: analysis.diagnosis.category.slice(0, 80),
-    probableCauses: analysis.diagnosis.probableCauses.slice(0, 50),
-    evidence: analysis.diagnosis.evidence.slice(0, 100),
-    recommendedSteps: analysis.diagnosis.recommendedSteps.slice(0, 50),
-    missingContext: analysis.diagnosis.missingContext.slice(0, 50),
-    securityFindings: analysis.diagnosis.securityFindings.slice(0, 50),
-    caveats: analysis.diagnosis.caveats.slice(0, 50),
-    undeterminedRootCause: Boolean(analysis.diagnosis.undeterminedRootCause),
+    title: scrubbedDiag.title.slice(0, 1000),
+    summary: scrubbedDiag.summary.slice(0, 20000),
+    severity: scrubbedDiag.severity,
+    category: scrubbedDiag.category.slice(0, 80),
+    probableCauses: scrubbedDiag.probableCauses.slice(0, 50),
+    evidence: scrubbedDiag.evidence.slice(0, 100),
+    recommendedSteps: scrubbedDiag.recommendedSteps.slice(0, 50),
+    missingContext: scrubbedDiag.missingContext.slice(0, 50),
+    securityFindings: scrubbedDiag.securityFindings.slice(0, 50),
+    caveats: scrubbedDiag.caveats.slice(0, 50),
+    undeterminedRootCause: Boolean(scrubbedDiag.undeterminedRootCause),
   };
 
   const inv = analysis.investigation;
@@ -484,18 +498,43 @@ export async function syncSanitizedAnalysisToFirestore(analysis: SavedAnalysis):
         id: inv.id.slice(0, 128),
         createdAt: inv.createdAt.slice(0, 64),
         status: inv.status,
-        title: inv.title.slice(0, 1000),
+        title: sanitizeGeneratedText(inv.title).sanitizedText.slice(0, 1000),
         severity: inv.severity,
-        summary: inv.summary.slice(0, 20000),
+        summary: sanitizeGeneratedText(inv.summary).sanitizedText.slice(0, 20000),
         ...(inv.aiConfidence ? { aiConfidence: inv.aiConfidence } : {}),
-        observedFacts: inv.observedFacts.slice(0, 50),
-        rootCauseHypotheses: inv.rootCauseHypotheses.slice(0, 50),
-        recommendedActions: inv.recommendedActions.slice(0, 50),
-        evidence: inv.evidence.slice(0, 100),
-        missingContext: inv.missingContext.slice(0, 50),
-        caveats: inv.caveats.slice(0, 50),
+        observedFacts: inv.observedFacts.slice(0, 50).map((f) => ({
+          ...f,
+          ...(f.title ? { title: sanitizeGeneratedText(f.title).sanitizedText } : {}),
+          text: sanitizeGeneratedText(f.text).sanitizedText,
+        })),
+        rootCauseHypotheses: inv.rootCauseHypotheses.slice(0, 50).map((h) => ({
+          ...h,
+          ...(h.title ? { title: sanitizeGeneratedText(h.title).sanitizedText } : {}),
+          text: sanitizeGeneratedText(h.text).sanitizedText,
+          ...(h.verificationNote
+            ? { verificationNote: sanitizeGeneratedText(h.verificationNote).sanitizedText }
+            : {}),
+        })),
+        recommendedActions: inv.recommendedActions.slice(0, 50).map((a) => ({
+          ...a,
+          ...(a.title ? { title: sanitizeGeneratedText(a.title).sanitizedText } : {}),
+          text: sanitizeGeneratedText(a.text).sanitizedText,
+        })),
+        evidence: inv.evidence.slice(0, 100).map((ev) => ({
+          ...ev,
+          excerpt: sanitizeGeneratedText(ev.excerpt).sanitizedText,
+        })),
+        missingContext: inv.missingContext
+          .slice(0, 50)
+          .map((m) => sanitizeGeneratedText(m).sanitizedText),
+        caveats: inv.caveats.slice(0, 50).map((c) => sanitizeGeneratedText(c).sanitizedText),
         ...(inv.omittedMaterialNote
-          ? { omittedMaterialNote: inv.omittedMaterialNote.slice(0, 2000) }
+          ? {
+              omittedMaterialNote: sanitizeGeneratedText(inv.omittedMaterialNote).sanitizedText.slice(
+                0,
+                2000
+              ),
+            }
           : {}),
         inference: inv.inference,
         verification: inv.verification,
@@ -506,9 +545,9 @@ export async function syncSanitizedAnalysisToFirestore(analysis: SavedAnalysis):
   // Strictly matches `hasOnlyAllowedFields` in firestore.rules (no originalLog, no redactions!)
   const sanitizedPayload: Record<string, unknown> = {
     id: analysis.id,
-    title: analysis.title.slice(0, 300),
+    title: scrubbedTitle.slice(0, 300),
     ...(analysis.sourceName ? { sourceName: analysis.sourceName.slice(0, 160) } : {}),
-    sanitizedLog: analysis.sanitizedLog.slice(0, 200000),
+    sanitizedLog: scrubbedLog.slice(0, 200000),
     diagnosis: cleanDiagnosis,
     ...(cleanInvestigation ? { investigation: cleanInvestigation } : {}),
     severity: analysis.severity,
@@ -518,7 +557,7 @@ export async function syncSanitizedAnalysisToFirestore(analysis: SavedAnalysis):
     modelName: analysis.modelName ? analysis.modelName.slice(0, 120) : null,
     elapsedMs: Math.max(0, Math.round(analysis.elapsedMs)),
     redactionCount: Math.max(0, Math.floor(analysis.redactionCount)),
-    userQuestion: analysis.userQuestion ? analysis.userQuestion.slice(0, 2000) : null,
+    userQuestion: scrubbedQuestion ? scrubbedQuestion.slice(0, 2000) : null,
     createdAt: analysis.createdAt,
     updatedAt: analysis.updatedAt,
   };

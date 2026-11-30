@@ -46,8 +46,8 @@ test('deterministic analyzer produces valid structured diagnosis without inventi
   assert.ok(diagnosis.probableCauses[0].evidenceLines?.includes(1));
 });
 
-test('all 8 synthetic sample log fixtures scan, preserve line counts, and produce valid deterministic diagnoses', async () => {
-  assert.equal(SAMPLE_LOG_FIXTURES.length, 8);
+test('all 9 synthetic sample log fixtures scan, preserve line counts, and produce valid deterministic diagnoses', async () => {
+  assert.equal(SAMPLE_LOG_FIXTURES.length, 9);
   for (const fixture of SAMPLE_LOG_FIXTURES) {
     const scan = await runLocalScanJob(fixture.content);
     const rawLineCount = fixture.content.replace(/\r\n/g, '\n').split('\n').length;
@@ -113,6 +113,18 @@ test('marks undeterminedRootCause when log has insufficient failure markers', ()
   const diagnosis = runDeterministicDiagnosis(raw, parsed.lines, parsed.metadata, []);
   assert.equal(diagnosis.undeterminedRootCause, true);
   assert.ok(diagnosis.missingContext.length > 0);
+});
+
+test('produces tailored deterministic insights for ErrorCategory.CONFIGURATION', () => {
+  const raw =
+    '2026-11-18T12:00:00Z ERROR [ConfigLoader] Invalid configuration: missing env STRIPE_WEBHOOK_SECRET (ENOENT /etc/app/config.yaml)';
+  const parsed = parseLogContent(raw);
+  assert.equal(parsed.metadata.primaryCategory, ErrorCategory.CONFIGURATION);
+  const diagnosis = runDeterministicDiagnosis(raw, parsed.lines, parsed.metadata, []);
+  assert.equal(diagnosis.category, ErrorCategory.CONFIGURATION);
+  assert.equal(diagnosis.undeterminedRootCause, false);
+  assert.ok(diagnosis.probableCauses.length >= 2);
+  assert.ok(diagnosis.recommendedSteps.length >= 2);
 });
 
 test('browser adapter honestly reports DETERMINISTIC_RULES and blocks silent cloud usage', async () => {

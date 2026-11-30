@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Investigation setup</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./logan.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="lg scr">
+  <div class="top">
+    <a class="ibtn" href="Redaction.dc.html" aria-label="Back to review"><i class="ic i-cl" aria-hidden="true"></i></a>
+    <h1>How should we investigate?</h1>
+    <span class="bd">4 of 5</span>
+  </div>
+  <div class="body" style="gap:12px">
+    <button class="card" onClick="{{pickLocal}}" style="text-align:left;display:flex;gap:12px;align-items:flex-start;cursor:pointer;border-color:{{localBorder}}">
+      <span class="{{localRadio}}"></span>
+      <div class="col" style="gap:3px;flex:1">
+        <div class="row"><b>Private · on-device</b><span class="bd ok">Ready</span></div>
+        <span class="cap">Engine detected: Gemini Nano via Android AICore. Mode LOCAL_ONLY. Nothing leaves this device.</span>
+      </div>
+    </button>
+
+    <button class="card" onClick="{{pickCloud}}" style="text-align:left;display:flex;gap:12px;align-items:flex-start;cursor:pointer;border-color:{{cloudBorder}}">
+      <span class="{{cloudRadio}}"></span>
+      <div class="col" style="gap:3px;flex:1">
+        <div class="row"><b>Deep · cloud</b><span class="bd in"><i class="ic s i-cloud" aria-hidden="true"></i>Sends sanitized evidence</span></div>
+        <span class="cap">Multi-step read-only investigation with citation checks. Mode CLOUD_ONLY.</span>
+      </div>
+    </button>
+
+    <sc-if value="{{isCloud}}" hint-placeholder-val="{{ true }}">
+    <div class="col" style="gap:12px">
+      <div class="sec">
+        <span class="lbl">Model</span>
+        <div class="seg">
+          <button class="on">Hydrogen<span class="cap" style="font-weight:400">· 6 steps</span></button>
+          <button>Carbon<span class="cap" style="font-weight:400">· 10 steps</span></button>
+        </div>
+        <span class="cap">Hydrogen: standard multi-step triage. Carbon: deeper, larger step budget, never chosen for you.</span>
+      </div>
+
+      <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px">
+        <div class="sech"><b style="font-size:13px">Outbound payload</b><button class="btn sm"><i class="ic s i-eye" aria-hidden="true"></i>Preview</button></div>
+        <div class="kv"><span>Source</span><span class="mono">order-service…log (sanitized)</span></div>
+        <div class="kv"><span>Size</span><span class="mono">28,000 / 28,000 chars cap</span></div>
+        <div class="kv"><span>Masked values</span><span class="mono">5 (incl. 1 re-masked)</span></div>
+        <div class="kv"><span>Cloud fallback if cloud fails</span><span>Not permitted</span></div>
+      </div>
+
+      <button class="row" onClick="{{toggleConsent}}" style="background:none;border:0;padding:4px 0;text-align:left;cursor:pointer;gap:12px;align-items:flex-start;color:inherit">
+        <span class="{{consentBox}}"><i class="ic s i-check" aria-hidden="true"></i></span>
+        <span style="font-size:13px;line-height:1.45">I consent to sending this sanitized evidence to Gemini 4 Hydrogen for this investigation only. Raw secrets are never sent.</span>
+      </button>
+    </div>
+    </sc-if>
+
+    <sc-if value="{{isLocal}}" hint-placeholder-val="{{ false }}">
+    <div class="col" style="gap:12px">
+      <div class="al in"><i class="ic i-phone" aria-hidden="true"></i><div>Gemini Nano is limited to ~3,500 characters. Logan sends the most relevant windows of the sanitized log. Larger logs may come back as <b>partial</b>.</div></div>
+      <div class="list">
+        <div class="li" style="min-height:48px"><div class="g"><div class="tt">Gemini Nano · AICore</div></div><span class="bd ok">Ready</span></div>
+        <div class="li" style="min-height:48px"><div class="g"><div class="tt">Gemma 3 1B · MediaPipe</div></div><span class="bd">Not installed</span></div>
+        <div class="li" style="min-height:48px"><div class="g"><div class="tt">Deterministic triage</div></div><span class="bd">Always available</span></div>
+      </div>
+    </div>
+    </sc-if>
+  </div>
+  <div class="foot">
+    <a class="btn pri blk" href="Progress.dc.html" style="min-height:52px;opacity:{{ctaOpacity}}">{{ctaLabel}}</a>
+    <span class="cap" style="text-align:center">{{ctaNote}}</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  state = { mode: 'cloud', consent: false };
+  renderVals() {
+    const cloud = this.state.mode === 'cloud', ok = this.state.consent;
+    return {
+      isCloud: cloud, isLocal: !cloud,
+      pickLocal: () => this.setState({ mode: 'local' }),
+      pickCloud: () => this.setState({ mode: 'cloud' }),
+      toggleConsent: () => this.setState({ consent: !this.state.consent }),
+      localRadio: 'radio' + (cloud ? '' : ' on'), cloudRadio: 'radio' + (cloud ? ' on' : ''),
+      localBorder: cloud ? 'var(--bd)' : 'var(--ac)', cloudBorder: cloud ? 'var(--ac)' : 'var(--bd)',
+      consentBox: 'cb' + (ok ? ' on' : ''),
+      ctaLabel: cloud ? 'Start cloud investigation' : 'Start private investigation',
+      ctaOpacity: cloud && !ok ? 0.45 : 1,
+      ctaNote: cloud ? (ok ? 'Mode: CLOUD_ONLY · Gemini 4 Hydrogen' : 'Consent required to continue') : 'Mode: LOCAL_ONLY · stays on this device'
+    };
+  }
+}
+</script>
+</body>
+</html>

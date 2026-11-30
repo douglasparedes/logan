@@ -4,12 +4,12 @@ const config: CapacitorConfig = {
   appId: 'dev.logan.assistant',
   appName: 'logan',
   webDir: 'dist',
-  backgroundColor: '#0f1113',
-  loggingBehavior: 'debug',
+  backgroundColor: '#0a0b0d',
+  loggingBehavior: 'none',
   android: {
     allowMixedContent: false,
     webContentsDebuggingEnabled: false,
-    backgroundColor: '#0f1113',
+    backgroundColor: '#0a0b0d',
   },
 };
 

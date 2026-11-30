@@ -191,6 +191,16 @@ export interface InvestigationInferenceMetadata {
   usageMetadata?: InvestigationUsageMetadata;
 }
 
+export interface LogComparisonSummaryInfo {
+  baselineSourceId: string;
+  baselineSourceName: string;
+  newExceptionTypes: string[];
+  resolvedExceptionTypes: string[];
+  newErrorCodes: string[];
+  newHttpStatuses: number[];
+  summaryText: string;
+}
+
 export interface InvestigationResult {
   schemaVersion: number;
   id: string;
@@ -213,6 +223,7 @@ export interface InvestigationResult {
   missingContext: string[];
   caveats: string[];
   omittedMaterialNote?: string;
+  comparison?: LogComparisonSummaryInfo;
 
   inference: InvestigationInferenceMetadata;
 
@@ -233,6 +244,11 @@ export interface LocalAnalysisRequest {
   sourceId?: string;
   sourceName?: string;
   sanitizedLog: string;
+  comparisonLog?: {
+    sourceId: string;
+    sourceName: string;
+    cloudSafeLog: string;
+  };
   userQuestion?: string;
   preprocessing: LogPreprocessingMetadata;
   securitySummary: SecurityFindingSummary[];

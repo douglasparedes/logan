@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>History</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./logan.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="lg scr">
+  <div class="top"><h1>History</h1><span class="bd line"><i class="ic s i-lock" aria-hidden="true"></i>Saved on this device</span></div>
+  <div class="body" style="gap:12px">
+    <div class="inp"><i class="ic i-search tm" aria-hidden="true"></i><input placeholder="Search title, summary, category, log" aria-label="Search history"></div>
+    <div class="chips"><span class="chip on">All</span><span class="chip">Critical</span><span class="chip">High</span><span class="chip">Medium</span><span class="chip"><i class="ic s i-filter" aria-hidden="true"></i>Category</span></div>
+    <div class="sech"><span class="cap">3 saved · Newest first</span><button class="btn sm ter">Oldest first</button></div>
+    <div class="list">
+      <a class="li" href="Report.dc.html" style="align-items:flex-start;padding:14px"><div class="g"><div class="row" style="gap:10px"><span class="sev crit">Critical</span><span class="bd">Database</span></div><div class="tt" style="margin-top:6px;white-space:normal;font-size:14.5px">Postgres connection pool exhausted</div><div class="ss">Nov 27, 09:14 · Gemini Nano on-device · 5 redactions</div></div><button class="ibtn" aria-label="Delete analysis Postgres connection pool exhausted"><i class="ic s i-trash" aria-hidden="true"></i></button></a>
+      <div class="li" style="align-items:flex-start;padding:14px"><div class="g"><div class="row" style="gap:10px"><span class="sev med">Medium</span><span class="bd">HTTP / API</span></div><div class="tt" style="margin-top:6px;white-space:normal;font-size:14.5px">Webhook retries returning HTTP 500</div><div class="ss">Nov 26, 16:02 · Gemini 4 Hydrogen cloud · 2 redactions</div></div><button class="ibtn" aria-label="Delete analysis Webhook retries"><i class="ic s i-trash" aria-hidden="true"></i></button></div>
+      <div class="li" style="align-items:flex-start;padding:14px"><div class="g"><div class="row" style="gap:10px"><span class="sev low">Low</span><span class="bd">Configuration</span></div><div class="tt" style="margin-top:6px;white-space:normal;font-size:14.5px">Missing env var at container start</div><div class="ss">Nov 24, 11:40 · Deterministic rules · 0 redactions</div></div><button class="ibtn" aria-label="Delete analysis Missing env var"><i class="ic s i-trash" aria-hidden="true"></i></button></div>
+    </div>
+    <div class="al in"><i class="ic i-info" aria-hidden="true"></i><div>Cloud-synced reports are optional and shown separately in Settings &gt; Account. This list is local only.</div></div>
+    <span class="sample">sample data · empty and no-match states on the States board</span>
+  </div>
+  <nav class="nav" aria-label="Primary">
+    <div class="tabs">
+      <a class="tab" href="Main.dc.html"><i class="ic i-home" aria-hidden="true"></i>Home</a>
+      <a class="tab on" href="History.dc.html"><i class="ic i-clock" aria-hidden="true"></i>History</a>
+      <a class="tab" href="Settings.dc.html"><i class="ic i-sliders" aria-hidden="true"></i>Settings</a>
+    </div>
+    <a class="btn pri" href="LogInput.dc.html" style="min-height:44px"><i class="ic i-plus" aria-hidden="true"></i>New</a>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

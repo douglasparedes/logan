@@ -74,6 +74,28 @@ class LoganAiPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun getFirebaseConfig(call: PluginCall) {
+        val cfg = aiEngine.getFirebaseConfig()
+        call.resolve(JSObject().apply {
+            put("config", cfg ?: JSONObject.NULL)
+        })
+    }
+
+    @PluginMethod
+    fun consumeSharedIntent(call: PluginCall) {
+        val pending = MainActivity.consumePendingSharedLog()
+        if (pending == null) {
+            call.resolve(JSObject().apply { put("shared", JSONObject.NULL) })
+            return
+        }
+        val sharedObj = JSObject().apply {
+            put("content", pending.content)
+            put("sourceName", pending.sourceName)
+        }
+        call.resolve(JSObject().apply { put("shared", sharedObj) })
+    }
+
+    @PluginMethod
     fun cancelAnalysis(call: PluginCall) {
         activeAnalysisJob?.cancel()
         activeAnalysisJob = null
@@ -247,6 +269,7 @@ class LoganAiPlugin : Plugin() {
         val windowedLog = call.getString("windowedLog")
         val mode = call.getString("mode") ?: "LOCAL_ONLY"
         val userQuestion = call.getString("userQuestion")
+        val preferredModelId = call.getString("preferredModelId")
         val explicitCloudConsent = call.getBoolean("explicitCloudConsent") == true
         val summaryObj = call.getObject("preprocessingSummary") ?: JSObject()
 
@@ -274,6 +297,7 @@ class LoganAiPlugin : Plugin() {
                     mode = mode,
                     userQuestion = userQuestion,
                     preprocessingSummary = summary,
+                    preferredModelId = preferredModelId,
                     explicitCloudConsent = explicitCloudConsent
                 )
                 call.resolve(result)

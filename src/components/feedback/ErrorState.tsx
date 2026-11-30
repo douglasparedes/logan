@@ -1,5 +1,6 @@
-import { AlertTriangle, ArrowLeft, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, KeyRound, RotateCcw, WifiOff } from 'lucide-react';
 import type { AIErrorCode } from '../../core/interfaces/ai';
+import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 
 export interface ErrorStateProps {
@@ -74,17 +75,24 @@ export function ErrorState({
   onBack,
 }: ErrorStateProps) {
   const guidance = getErrorGuidance(code);
+  const Icon =
+    code === 'OFFLINE_STATE'
+      ? WifiOff
+      : code === 'APP_CHECK_REJECTED'
+        ? KeyRound
+        : AlertTriangle;
 
   return (
     <div className="max-w-lg mx-auto py-4 space-y-4" role="alert">
-      <div className="surface-card p-5 space-y-3 border-amber-500/30">
+      <div className="rounded-[12px] bg-[var(--status-error-soft)] border border-[color-mix(in_srgb,var(--status-error)_28%,transparent)] p-5 space-y-3.5">
         <div className="flex items-start gap-3">
-          <AlertTriangle
-            className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"
-            aria-hidden="true"
-          />
-          <div className="space-y-1.5 min-w-0">
-            <div className="text-xs font-mono text-[var(--text-muted)]">{code}</div>
+          <div className="w-9 h-9 rounded-[9px] bg-[var(--bg-surface)] border border-[color-mix(in_srgb,var(--status-error)_28%,transparent)] flex items-center justify-center text-[var(--status-error)] shrink-0 mt-0.5">
+            <Icon className="w-4 h-4" aria-hidden="true" />
+          </div>
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <Badge tone="danger" mono>
+              {code}
+            </Badge>
             <h1 className="font-display text-lg font-semibold text-[var(--text-primary)]">
               {guidance.title}
             </h1>

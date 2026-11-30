@@ -201,10 +201,46 @@ internal object DiagnosisContractMapper {
         sb.appendLine("<untrusted_sanitized_log_data>")
         sb.appendLine(compactNumbered)
         sb.appendLine("</untrusted_sanitized_log_data>")
-        sb.appendLine("Replace every <...> placeholder below with real findings from the target log above and return ONLY one valid JSON object (no markdown fences, use single quotes inside strings, 1-2 items per array, <=20 words per explanation):")
+        sb.appendLine("Replace every <...> placeholder below with real findings from the target log above and return ONLY one valid JSON object (no markdown fences, use single quotes inside strings, 1-2 items per array, <=20 words per explanation, NEVER repeat any sentence, stop immediately after closing '}'):")
         sb.appendLine("""{"title":"<specific failure title from log>","summary":"<1-2 sentence technical summary of what failed>","severity":"high","category":"${summary.primaryCategory}","probableCauses":[{"title":"<specific root-cause hypothesis>","explanation":"<why log evidence supports this hypothesis>","confidence":"medium","isHypothesis":true}],"evidence":[{"startLine":1,"endLine":2,"explanation":"<exact event recorded on these lines>"}],"recommendedSteps":[{"title":"<concrete debugging action>","explanation":"<manual check to confirm or fix>","priority":"immediate"}],"missingContext":["<missing log or config>"],"caveats":[],"undeterminedRootCause":false}""")
         sb.appendLine("JSON:")
         return sb.toString()
+    }
+
+    /**
+     * Collapses quantized small-model n-gram/sentence repetition loops (e.g. a 1B int4 model
+     * repeating the same sentence 20 times until maxTokens) and enforces a clean length ceiling.
+     */
+    internal fun collapseRepetitiveProse(raw: String, maxChars: Int = 420): String {
+        val normalized = raw.replace(Regex("\\s+"), " ").trim()
+        if (normalized.isEmpty()) return ""
+
+        // Split into sentence-like segments and drop consecutive or already-seen near-identical sentences
+        val sentences = normalized.split(Regex("(?<=[.!?])\\s+"))
+        val deduped = mutableListOf<String>()
+        val seenKeys = mutableSetOf<String>()
+        for (seg in sentences) {
+            val trimmed = seg.trim()
+            if (trimmed.isEmpty()) continue
+            val key = trimmed.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+            if (key.length >= 16 && !seenKeys.add(key)) {
+                continue
+            }
+            deduped.add(trimmed)
+        }
+
+        // Also collapse inline repeated phrase loops without punctuation (e.g., "due to X due to X due to X")
+        var joined = deduped.joinToString(" ")
+        joined = joined.replace(Regex("""(\b(?:\S+\s+){3,10}\S+\b)(?:\s+\1){1,}""", RegexOption.IGNORE_CASE), "$1")
+
+        if (joined.length <= maxChars) return joined
+        val cut = joined.take(maxChars)
+        val lastPeriod = cut.lastIndexOf('.')
+        if (lastPeriod >= maxChars / 2) {
+            return cut.substring(0, lastPeriod + 1).trim()
+        }
+        val lastSpace = cut.lastIndexOf(' ')
+        return (if (lastSpace > 40) cut.substring(0, lastSpace) else cut).trimEnd(',', ';', ':') + "..."
     }
 
     fun parseAndNormalizeDiagnosis(
@@ -214,8 +250,8 @@ internal object DiagnosisContractMapper {
     ): JSObject {
         val raw = parseJsonResiliently(rawText)
 
-        val title = raw.optString("title", "").trim()
-        val summary = raw.optString("summary", "").trim()
+        val title = collapseRepetitiveProse(raw.optString("title", ""), 140)
+        val summary = collapseRepetitiveProse(raw.optString("summary", ""), 420)
         if (isPlaceholderEcho(title) || isPlaceholderEcho(summary)) {
             throw IllegalArgumentException("Model echoed schema placeholders instead of a real technical diagnosis.")
         }
@@ -439,8 +475,8 @@ internal object DiagnosisContractMapper {
         if (arr == null) return out
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
-            val title = item.optString("title", "").trim()
-            val explanation = item.optString("explanation", "").trim()
+            val title = collapseRepetitiveProse(item.optString("title", ""), 140)
+            val explanation = collapseRepetitiveProse(item.optString("explanation", ""), 420)
             if (isPlaceholderEcho(title) || isPlaceholderEcho(explanation)) continue
             val confidenceRaw = item.optString("confidence", "medium").lowercase().trim()
             val confidence = if (confidenceRaw in VALID_CONFIDENCE) confidenceRaw else "medium"
@@ -472,7 +508,10 @@ internal object DiagnosisContractMapper {
             val endLine = item.optInt("endLine", startLine)
                 .coerceAtLeast(startLine)
                 .coerceAtMost(minOf(maxLine, startLine + 14))
-            val explanation = item.optString("explanation", "Relevant log entry").trim()
+            val explanation = collapseRepetitiveProse(
+                item.optString("explanation", "Relevant log entry"),
+                320
+            )
                 .takeUnless { isPlaceholderEcho(it) }
                 ?: "Relevant log entry"
             val verbatimExcerpt = if (logLines.isNotEmpty()) {
@@ -499,9 +538,9 @@ internal object DiagnosisContractMapper {
         if (arr == null) return out
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
-            val title = item.optString("title", "").trim()
+            val title = collapseRepetitiveProse(item.optString("title", ""), 140)
             if (isPlaceholderEcho(title)) continue
-            val explanation = item.optString("explanation", "").trim()
+            val explanation = collapseRepetitiveProse(item.optString("explanation", ""), 420)
                 .takeUnless { isPlaceholderEcho(it) }
                 ?: "Verify this step against application and infrastructure logs."
             val priorityRaw = item.optString("priority", "medium").lowercase().trim()
@@ -521,7 +560,7 @@ internal object DiagnosisContractMapper {
         val out = JSArray()
         if (arr == null) return out
         for (i in 0 until arr.length()) {
-            val s = arr.optString(i).trim()
+            val s = collapseRepetitiveProse(arr.optString(i), 280)
             if (s.isNotEmpty()) {
                 out.put(s)
             }
